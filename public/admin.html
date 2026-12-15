@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Setlist Admin</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#14161a">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="admin">
+  <header class="top">
+    <a class="brand" href="./" aria-label="Home">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span>Setlist Admin</span>
+    </a>
+    <span class="spacer"></span>
+    <span id="who" class="who"></span>
+    <button id="authBtn" class="btn ghost" type="button" hidden>Sign in</button>
+  </header>
+
+  <div id="trialNote" class="banner" hidden></div>
+
+  <div class="admin">
+    <aside class="admin-list">
+      <button id="newBtn" class="btn primary" type="button">+ New setlist</button>
+      <ul id="setlists" class="admin-setlists"></ul>
+    </aside>
+
+    <main id="editor" class="admin-editor">
+      <p class="empty">Choose a setlist, or make a new one.</p>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

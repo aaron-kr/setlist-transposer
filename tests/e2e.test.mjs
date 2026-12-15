@@ -1,0 +1,134 @@
+// End-to-end test in real headless Chrome against real YouTube: npm run test:e2e
+// Needs internet and npm run setup. Screenshots go to the folder in argv[2] (default: temp).
+import os from 'node:os';
+import path from 'node:path';
+import { launch, sleep } from './browser.mjs';
+
+const OUT = process.argv[2] || os.tmpdir();
+let fails = 0;
+const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) fails++; };
+const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, '— ' + e.message.split('\n')[0]); } };
+// band.test points at this PC but, unlike localhost, counts as an ordinary http address (like a LAN IP)
+const b = await launch({ chromeArgs: ['--host-resolver-rules=MAP band.test 127.0.0.1'] });
+const text = sel => b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() ?? null`);
+const ytFrame = `!!document.querySelector('.yt iframe, iframe.yt, iframe#yt')`;
+
+try {
+  await step('home', async () => {
+    await b.goto('./');
+    check('home says trial mode when Firebase is not set up', (await text('#panel')).includes('Trial mode'));
+    await b.shot(path.join(OUT, 'e2e-1-home.png'));
+  });
+
+  await step('admin', async () => {
+    await b.goto('admin.html#new');
+    await b.waitFor(`!!document.querySelector('#fTitle')`, 'editor');
+    await b.evaluate(`(() => { const t = document.querySelector('#fTitle'); t.value = 'E2E Sunday'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    for (const v of ['XtwIT8JjddM', 'nQWFzMvCfLE']) {
+      await b.evaluate(`(() => { document.querySelector('#addQ').value = 'https://youtu.be/${v}'; document.querySelector('#addForm').requestSubmit(); })()`);
+      await sleep(400);
+    }
+    await b.waitFor(`document.querySelectorAll('.ed-item select[data-f=key]').length === 2`, 'detected keys in admin', 60000);
+    await b.waitFor(`/^#(?!new)/.test(location.hash)`, 'autosave');
+    check('admin: songs added, keys detected', true, await b.evaluate(`[...document.querySelectorAll('.ed-item')].map(li => li.querySelector('[data-f=t]').value + ' ' + li.querySelector('.fact').textContent.trim()).join(' | ')`));
+    // play song 1 in A (from G: +2)
+    await b.evaluate(`(() => { const s = document.querySelector('.ed-item select[data-f=key]'); s.value = '9'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await b.evaluate(`(() => { const s = document.querySelector('.ed-item [data-f=sheet]'); s.value = 'https://drive.google.com/file/d/example/view'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(1500);
+    const saved = await b.evaluate(`JSON.stringify(Object.values(JSON.parse(localStorage.getItem('st.trialLists')))[0])`);
+    const p = JSON.parse(saved);
+    check('admin: key, sheet link saved as a trial that expires in 7 days', p.items[0].k === 2 && /drive/.test(p.items[0].sheet) && Math.abs(p.expires - Date.now() - 7 * 864e5) < 60000, `(k=${p.items[0].k})`);
+    await b.click('.ed-item [data-act=down]'); await sleep(1200);
+    check('admin: reorder', JSON.parse(await b.evaluate(`JSON.stringify(Object.values(JSON.parse(localStorage.getItem('st.trialLists')))[0].items.map(i => i.v))`))[1] === 'XtwIT8JjddM');
+    await b.click('.ed-item:nth-child(2) [data-act=up]'); await sleep(1200);
+    await b.shot(path.join(OUT, 'e2e-2-admin.png'));
+  });
+
+  await step('setlist page', async () => {
+    const id = await b.evaluate('location.hash.slice(1)');
+    await b.goto('setlist.html?id=' + id);
+    await b.waitFor(`document.querySelectorAll('.sl-row').length === 2`, 'setlist rows');
+    await b.waitFor(`/Orig\\s*G/.test(document.querySelector('.sl-row').textContent)`, 'keys shown', 30000);
+    check('setlist row', true, (await text('.sl-facts')).replace(/\s+/g, ' '));
+    await b.click('[data-act=playall]');
+    await b.waitFor(ytFrame, 'YouTube player');
+    await b.waitFor(`document.querySelector('#chip').textContent.includes('real time')`, 'transposed audio', 45000);
+    await b.waitFor(`(() => { const a = document.querySelector('#audio'); return !a.paused && a.currentTime > 3; })()`, 'audio playing', 30000);
+    check('transposed audio plays in the setlist key', (await text('#chip')).includes('Playing in A'), `(${await text('#chip')})`);
+    check('button shows pause while playing', await b.evaluate(`getComputedStyle(document.querySelector('#icPlay')).display === 'none' && getComputedStyle(document.querySelector('#icPause')).display !== 'none'`));
+    // YouTube's reported time is stale by up to a few 100 ms, so each sample overstates how far
+    // ahead our audio is; the smallest of many samples is the closest to the truth.
+    await sleep(4000);
+    const off = await b.evaluate(`(async () => {
+      const yt = YT.get(document.querySelector('.video-wrap iframe').id), a = document.querySelector('#audio'), d = [];
+      for (let i = 0; i < 300; i++) { d.push(a.currentTime - yt.getCurrentTime()); await new Promise(r => setTimeout(r, 13)); }
+      return { min: Math.min(...d), max: Math.max(...d) };
+    })()`);
+    const heard = off.min - (2048 - 256) / 48000; // what you hear lags the element by the shifter's latency
+    check('sound and picture within 150 ms on real YouTube', Math.abs(heard) < 0.15, `(${(heard * 1000).toFixed(0)} ms; raw samples ${(off.min * 1000).toFixed(0)}…${(off.max * 1000).toFixed(0)} ms)`);
+    const size = await b.evaluate(`(() => { const r = document.querySelector('.video-wrap iframe').getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); })()`);
+    check('video fills its box', Number(size.split('x')[0]) > 600, `(${size})`);
+    await b.shot(path.join(OUT, 'e2e-3-setlist.png'));
+  });
+
+  await step('practice', async () => {
+    check('tempo shown', /^\d+$/.test(await text('#bpmVal')), `(${await text('#bpmVal')} BPM)`);
+    await b.click('#setA'); await sleep(4000); await b.click('#setB');
+    const ab = await text('#abTimes');
+    const a0 = await b.evaluate(`document.querySelector('#audio').currentTime`);
+    await sleep(2500);
+    const a1 = await b.evaluate(`document.querySelector('#audio').currentTime`);
+    check('A–B loop jumps back', a1 < a0 && await b.evaluate(`!document.querySelector('#audio').paused`), `(${ab}; ${a0.toFixed(1)} s → ${a1.toFixed(1)} s)`);
+    await b.click('#countIn'); await sleep(900);
+    check('count-in pauses the song', await b.evaluate(`document.querySelector('#audio').paused && !document.querySelector('#countBadge').hidden`));
+    await b.waitFor(`!document.querySelector('#audio').paused && document.querySelector('#countBadge').hidden`, 'playback after count-in', 10000);
+    check('count-in then plays', true);
+    await b.click('#abClear');
+  });
+
+  await step('next song', async () => {
+    await b.click('#nextBtn');
+    await b.waitFor(`document.querySelector('.sl-row.current')?.dataset.i === '1'`, 'second row highlighted');
+    await b.waitFor(`document.querySelector('#origVal').textContent === 'D'`, 'key of song 2');
+    check('next song plays on the same page, at its own key', (await text('#shiftVal')) === '±0' && await b.evaluate(`document.querySelector('#audio').paused`));
+  });
+
+  await step('audio only', async () => {
+    await b.click('#audioOnlyBtn');
+    await b.waitFor(`(() => { const a = document.querySelector('#audio'); return !a.paused && a.currentTime > 1; })()`, 'audio-only playback', 45000);
+    check('audio-only plays without the video', await b.evaluate(`!document.querySelector('#audioCover').hidden && !document.querySelector('#seekRow').hidden`));
+    await b.shot(path.join(OUT, 'e2e-5-audio-only.png'));
+    await b.click('#audioOnlyBtn');
+  });
+
+  await step('phone layout', async () => {
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await sleep(500);
+    const w = await b.evaluate('document.documentElement.scrollWidth');
+    check('phone: no sideways scrolling', w <= 390, `(${w}px wide)`);
+    await b.evaluate('scrollTo(0, 0)');
+    await b.shot(path.join(OUT, 'e2e-4-phone.png'));
+  });
+  await step('search', async () => {
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 900, deviceScaleFactor: 1, mobile: false });
+    await b.goto('./#/search/' + encodeURIComponent('goodness of god'));
+    await b.waitFor(`document.querySelector('#panel h2').textContent.includes('goodness of god') && document.querySelectorAll('.row').length > 5`, 'search results', 45000);
+    await b.click('.row');
+    await b.waitFor(`document.querySelector('.video-wrap iframe') && document.querySelector('#nowTitle').textContent.length > 3`, 'song from search');
+    check('search, then play a result', true, `(${await text('#nowTitle')})`);
+    await b.waitFor(`document.querySelector('#origVal').textContent.length > 0`, 'key of a searched song', 60000);
+    check('original key detected for it', /^[A-G]/.test(await text('#origVal')), `(${await text('#origVal')}, ${await text('#bpmVal')} BPM)`);
+  });
+  await step('plain http address (phone on Wi-Fi)', async () => {
+    await b.goto(b.base.replace('localhost', 'band.test') + '#/search/' + encodeURIComponent('goodness of god'));
+    await b.waitFor(`document.querySelectorAll('.row').length > 5`, 'results', 45000);
+    await b.click('.row');
+    await b.waitFor(`YT.get(document.querySelector('.video-wrap iframe').id).getPlayerState() === 1`, 'video playing');
+    await b.click('#kUp');
+    await b.waitFor(`document.querySelector('#chip').textContent.includes('https://')`, 'explanation');
+    check('http: plays the original, explains why it cannot transpose', await b.evaluate(`!YT.get(document.querySelector('.video-wrap iframe').id).isMuted()`));
+  });
+  check('no uncaught JavaScript errors', b.errors.length === 0, b.errors.slice(0, 3).join(' || '));
+} finally { await b.close(); }
+console.log(fails ? `${fails} FAILED` : 'all passed');
+process.exit(fails ? 1 : 0);

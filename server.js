@@ -13,7 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { detectKey } from './analyze.js';
+import { detectKey, detectTempo } from './analyze.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -44,7 +44,8 @@ const FFMPEG = findBin('ffmpeg', 'FFMPEG_PATH');
 
 function probe(bin, args) {
   try { return execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 }); }
-  catch { return null; }
+  // Slow is not missing: on a cold start (virus scan, x64 emulation) these can take over 15 s.
+  catch (e) { return e.code === 'ETIMEDOUT' ? 'slow to start' : null; }
 }
 const tools = {
   ytdlp: (probe(YTDLP, ['--version']) || '').trim() || null,
@@ -253,7 +254,7 @@ function getSource(id) {
 }
 
 // ---------- key detection ----------
-const ANALYSIS_VERSION = 1; // bump when analyze.js changes, so old results are recomputed
+const ANALYSIS_VERSION = 2; // 2: + tempo/beats // bump when analyze.js changes, so old results are recomputed
 const analyzeJobs = new Map();
 
 function runCaptureBuffer(bin, args) {
@@ -280,9 +281,12 @@ function analyzeSong(id) {
     // copy: a pooled Buffer's offset may not be 4-byte aligned
     const x = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + (buf.byteLength & ~3)));
     const k = detectKey(x, 11025);
+    const t = detectTempo(x, 11025);
     const result = {
       version: ANALYSIS_VERSION, id,
       key: { tonic: k.tonic, mode: k.mode, name: k.name, confidence: Number(k.confidence.toFixed(2)), alternatives: k.alternatives },
+      tempo: { bpm: t.bpm, half: t.half, double: t.double, confidence: t.confidence },
+      beats: t.beats,
       tuningCents: k.tuningCents, seconds: k.seconds, analyzedAt: new Date().toISOString(),
     };
     await fsp.writeFile(out, JSON.stringify(result));

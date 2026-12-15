@@ -85,6 +85,7 @@ export class SyncPlayer extends EventTarget {
 
   async load(v, k, { autoplay = true, start = 0 } = {}) {
     this.v = v; this.k = k;
+    this.wantPlay = autoplay;
     const token = ++this.token;
     if (this.forced) { this.forced = false; this.audioOnly = false; this._emit('modechange'); }
     this._setTransposed(false);
@@ -108,7 +109,10 @@ export class SyncPlayer extends EventTarget {
     if (k === this.k || !this.v) return;
     this.k = k;
     this._applyPitch();
-    if (this.audioOnly) { this._status(k ? 'transposed' : 'original'); return; }
+    if (this.audioOnly) {
+      if (k && !this.shifter) { this._startStream(this.token, { at: this.currentTime, autoplay: !this.paused }); return; }
+      this._status(k ? 'transposed' : 'original'); return;
+    }
     if (!k) { this._setTransposed(false); this._status('original'); return; }
     if (this.transposed) { this._status('transposed'); return; }
     this._startStream(this.token);
@@ -116,8 +120,11 @@ export class SyncPlayer extends EventTarget {
 
   setAudioOnly(on) {
     if (on === this.audioOnly) return;
-    const at = this.currentTime;
-    const wasPlaying = !this.paused;
+    // While a video is still loading it looks paused, but it is about to play.
+    const s = this.yt?.getPlayerState?.();
+    const loading = !this.audioOnly && this.wantPlay && (s === undefined || s === S.UNSTARTED || s === S.CUED);
+    const at = loading ? 0 : this.currentTime;
+    const wasPlaying = loading || !this.paused;
     this._setTransposed(false);
     this.audioOnly = on;
     this.forced = false;
@@ -135,11 +142,13 @@ export class SyncPlayer extends EventTarget {
   }
 
   play() {
+    this.wantPlay = true;
     this.unlock();
     if (this.audioOnly) { if (this._real()) this.audio.play().catch(e => this._blocked(e)); }
     else this.yt?.playVideo();
   }
   pause() {
+    this.wantPlay = false;
     if (this.audioOnly) this.audio.pause();
     else this.yt?.pauseVideo();
   }
@@ -173,8 +182,11 @@ export class SyncPlayer extends EventTarget {
   _ensureGraph() {
     if (this._graph) return this._graph;
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC || !window.AudioWorkletNode) {
-      this._graph = Promise.reject(new Error('This browser can’t transpose in real time'));
+    // Browsers offer audioWorklet only on https:// or localhost (not http://192.168.x.x).
+    if (!AC || !window.AudioWorkletNode || window.isSecureContext === false) {
+      this._graph = Promise.reject(new Error(window.isSecureContext === false
+        ? 'Transposing needs a secure https:// address (see README: Letting the band reach it)'
+        : 'This browser can’t transpose in real time'));
       this._graph.catch(() => {});
       return this._graph;
     }
@@ -200,9 +212,12 @@ export class SyncPlayer extends EventTarget {
   async _startStream(token, { at = 0, autoplay = true } = {}) {
     this._status('loading');
     try { await this._ensureGraph(); }
-    catch (e) { if (token === this.token) this._status('error', e.message); return; }
+    catch (e) {
+      if (token !== this.token) return;
+      if (this.k || !this.audioOnly) { this._status('error', e.message); return; } // original key plays fine without it
+    }
     if (token !== this.token) return;
-    this.ctx.resume().catch(() => {});
+    this.ctx?.resume().catch(() => {});
     this._applyPitch();
     if (this.streamV !== this.v) {
       this.audio.src = this.streamUrl(this.v);

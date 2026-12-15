@@ -1,0 +1,52 @@
+// Shared music helpers: key names, shifts, capo hints, BPM, safe links.
+
+export const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+export const MIN_K = -12, MAX_K = 12;
+
+export const keyName = (i, minor = false) => KEYS[((i % 12) + 12) % 12] + (minor ? 'm' : '');
+export const fmtShift = k => k > 0 ? `+${k}` : k < 0 ? `−${-k}` : '±0';
+export const clampK = k => Math.max(MIN_K, Math.min(MAX_K, Math.round(Number(k) || 0)));
+
+// Shortest way from one key to another: −6 … +5 semitones (B → A is −2, not +10).
+export const nearestShift = (from, to) => { const d = (((to - from) % 12) + 12) % 12; return d > 5 ? d - 12 : d; };
+
+/** "G → A (+2)", "G", "+2", or '' */
+export function keyLabel(o, m, k) {
+  if (o != null) return k ? `${keyName(o, m)} → ${keyName(o + k, m)}` : keyName(o, m);
+  return k ? fmtShift(k) : '';
+}
+/** The key you'll hear: "A" (or the shift if the original isn't known) */
+export function playKey(o, m, k) { return o != null ? keyName(o + k, m) : k ? fmtShift(k) : ''; }
+
+// Guitar: open-chord shapes that land on the target key with a capo (capo ≤ 7, lowest first).
+export function capoHints(tonic, minor) {
+  const shapes = minor ? [9, 4, 2] : [0, 9, 7, 4, 2]; // Am Em Dm | C A G E D
+  return shapes
+    .map(s => ({ capo: (((tonic - s) % 12) + 12) % 12, shape: keyName(s, minor) }))
+    .filter(x => x.capo <= 7)
+    .sort((a, b) => a.capo - b.capo)
+    .slice(0, 3)
+    .map(x => x.capo ? `<b>Capo ${x.capo}</b>, ${x.shape} shapes` : `<b>No capo</b>, ${x.shape} shapes`)
+    .join(' &nbsp;·&nbsp; ');
+}
+
+export const fmtBpm = b => b ? `${Math.round(b)} BPM` : '';
+export const fmtTime = s => !isFinite(s) || s < 0 ? '0:00' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/** Only http(s) links are shown as links (a stored "javascript:" URL must never become clickable). */
+export function safeUrl(u) {
+  try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; }
+  catch { return null; }
+}
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** YouTube video id from a link or bare id ('' words of 11 chars are treated as search text by callers). */
+export function videoIdFrom(s, { allowBareId = false } = {}) {
+  s = String(s || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return allowBareId ? s : null;
+  let u; try { u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  if (host === 'youtu.be') return u.pathname.split('/')[1]?.match(/^[A-Za-z0-9_-]{11}$/)?.[0] || null;
+  if (host !== 'youtube.com') return null;
+  return (u.searchParams.get('v') || u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/)?.[1] || '').match(/^[A-Za-z0-9_-]{11}$/)?.[0] || null;
+}

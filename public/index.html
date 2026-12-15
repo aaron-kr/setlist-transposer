@@ -12,7 +12,7 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#/" aria-label="Home">
+    <a class="brand" href="./" aria-label="Home">
       <img src="icon.svg" alt="" width="28" height="28">
       <span>Setlist</span>
     </a>
@@ -22,6 +22,7 @@
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
       </button>
     </form>
+    <a id="adminLink" class="btn ghost small" href="admin.html">Admin</a>
     <button id="authBtn" class="btn ghost auth" type="button" hidden>Sign in</button>
   </header>
 
@@ -33,12 +34,13 @@
         <div id="yt" class="yt"></div>
         <div id="videoPh" class="video-ph">
           <img src="icon.svg" alt="" width="48" height="48">
-          <p>Search for a song or open a playlist.<br>Set the key once, and it’s remembered.</p>
+          <p id="videoPhText">Search for a song or open a setlist.<br>The key is detected and remembered.</p>
         </div>
         <div id="audioCover" class="audio-cover" hidden>
           <img id="audioThumb" alt="">
           <span>Audio only</span>
         </div>
+        <div id="countBadge" class="count-badge" hidden>Count-in…</div>
       </div>
 
       <div class="now">
@@ -68,9 +70,20 @@
             <span class="kbox-lbl">Shift</span>
             <span id="shiftVal" class="k-main">±0</span>
           </div>
+          <div class="kbox bpm-box">
+            <span class="kbox-lbl">Tempo</span>
+            <span class="bpm-row">
+              <span id="bpmVal" class="k-main">…</span>
+              <button id="bpmHalf" class="tiny" type="button" title="Half tempo (if it was detected twice too fast)">½×</button>
+              <button id="bpmDouble" class="tiny" type="button" title="Double tempo (if it was detected half too slow)">2×</button>
+            </span>
+          </div>
           <span id="saveState" class="save-state"></span>
         </div>
         <p id="capo" class="capo" hidden></p>
+
+        <div id="sheetRow" class="sheet-row" hidden></div>
+        <p id="itemNote" class="item-note" hidden></p>
         <div id="chip" class="chip" hidden></div>
 
         <div class="transport" id="transport" hidden>
@@ -89,7 +102,7 @@
             <span id="loopOne" class="loop-one" hidden>1</span>
           </button>
           <span class="spacer"></span>
-          <button id="addBtn" class="btn ghost small" type="button">+ Playlist</button>
+          <button id="addBtn" class="btn ghost small" type="button">+ Setlist</button>
           <button id="audioOnlyBtn" class="btn ghost small" type="button" aria-pressed="false" title="Keeps playing with the screen off">Audio only</button>
           <input id="volume" class="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
         </div>
@@ -97,6 +110,20 @@
           <span id="tCur" class="t">0:00</span>
           <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
           <span id="tDur" class="t">0:00</span>
+        </div>
+
+        <div class="practice" id="practiceRow" hidden>
+          <span class="kbox-lbl">Practice</span>
+          <div class="ab" role="group" aria-label="A–B loop">
+            <button id="setA" class="btn small" type="button" title="Set loop start here ( [ )">A</button>
+            <button id="setB" class="btn small" type="button" title="Set loop end here and start looping ( ] )">B</button>
+            <button id="abLoop" class="btn small" type="button" aria-pressed="false" title="Loop between A and B ( L )">⟲ A–B</button>
+            <button id="abClear" class="btn small ghost" type="button" title="Clear the loop">✕</button>
+            <span id="abTimes" class="ab-times"></span>
+          </div>
+          <button id="countIn" class="btn small" type="button" title="4 clicks at the song's tempo, then play from A (or here) ( C )">🥁 Count-in</button>
+          <span id="sections" class="sections"></span>
+          <button id="saveSection" class="btn small ghost" type="button" hidden>+ Save A–B as section</button>
         </div>
       </div>
     </section>
@@ -106,13 +133,14 @@
 
   <dialog id="addDialog" class="dialog">
     <form method="dialog" class="dialog-body">
-      <h2>Add to playlist</h2>
+      <h2>Add to setlist</h2>
       <p id="addSong" class="muted"></p>
       <div id="addList" class="add-list"></div>
       <div class="new-pl">
-        <input id="newPlName" type="text" placeholder="New playlist name (e.g. Sunday Dec 21)" maxlength="120">
+        <input id="newPlName" type="text" placeholder="New setlist name (e.g. Sunday Dec 21)" maxlength="120">
         <button id="newPlBtn" class="btn primary" type="button">Create &amp; add</button>
       </div>
+      <p id="addTrialNote" class="muted small" hidden></p>
       <div class="dialog-actions"><button class="btn ghost" value="cancel">Close</button></div>
     </form>
   </dialog>

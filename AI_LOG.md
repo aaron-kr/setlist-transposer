@@ -254,3 +254,57 @@ B and it drops 2 semitones. Suggest other Chordify-like features.
    session). Firestore saving of the new fields `m`/`oa`/`oc` is untested (no Firebase project
    yet). The dblclick-to-edit doesn't fire reliably on touch screens, which is why there's also
    a ✎ button.
+
+## Milestone 5: setlist page, admin, trial mode, practice tools, tempo, real browser tests — 2026-12-15
+
+**Tool(s) used:** Claude Code (Opus 5.5) in VS Code, web search and a page-reading agent (YouTube and CCLI
+policies), headless Google Chrome driven over the DevTools protocol, Node.js 24.14.1.
+
+**What I asked for:** An A–B section loop, BPM detection and a count-in click. Sheet music: a CCLI
+SongSelect API if there is one, otherwise a clear link to our Google Drive files. A setlist page that
+plays in order and shows original key, transposed key and BPM. An admin page to edit setlists after
+logging in. No saving without a login, unless it is a temporary trial that deletes itself. An updated
+README. Answers: how does Chordify do this, can we go public, paid or with ads, and do we still need a
+Raspberry Pi?
+
+**What I kept as-is:** Live transposing, the sync engine, key detection, the look of the player.
+
+**What I changed or rejected, and why:**
+- **Setlists hold their own keys.** A key set in a setlist stays in that setlist; a song's usual key is the
+  fallback. Milestone 2 had one key per song for everything, which breaks when two leaders use
+  different keys.
+- **Trial mode:** only listed leaders write to Firestore. Everyone else's changes stay in their browser
+  for 7 days. Setlists made before this version became trials. Leaders can promote a trial with "Save
+  for the team".
+- **Tempo and beats** in `analyze.js`: onset strength, autocorrelation, Ellis beat tracker. 7 of 7
+  recordings matched the expected BPM (all slow songs). A and B snap to detected beats.
+- **Sheet music is a link,** per song with an optional override per setlist. CCLI's API programme is
+  reported closed to new partners. Only http(s) links are accepted.
+- **Going public: not with this version.** YouTube's guide for developers forbids letting users "modify the audio
+  or video portions of a video". The README now says what a public version could contain.
+- **The Raspberry Pi is optional, a server is not,** for transposing YouTube audio. Any computer that is on
+  will do.
+
+**Something the AI got wrong that I had to catch:**
+1. **It said three times that it had no way to open the page in a browser. It did:** Chrome was installed
+   all along. The first real run failed 7 checks, and the testing found five bugs:
+   (a) if yt-dlp or ffmpeg was slow at a cold start, the server called it "missing" and switched
+   off search and transposing until restarted; (b) **on a plain http address, such as a phone on the same
+   Wi-Fi, tapping a song crashed the page and nothing played,** while the README recommended exactly
+   that address; (c) the play button showed ▶ while playing, since version 0.1; (d) "Audio only"
+   pressed while the next video was loading stayed silent; (e) a failed key detection in Admin showed
+   a spinner forever (found by reading the code).
+2. **It told me a browser extension would be the legitimate way to go public.** It had not read YouTube's rules
+   then. They forbid modifying a video's audio in an app built on the player, so an extension paired
+   with our site is doubtful too.
+3. Its half/double-tempo rule was a guess. It made 6 of 7 ballads come out at double speed and was
+   removed.
+4. Detected beats were 37 ms early at every tempo. Measured on click tracks and corrected (now within
+   7 ms).
+5. The setlist page would have redrawn itself every 300 ms for anyone not signed in. Found on
+   re-reading, before running.
+6. Its first version gave leaders no way to keep setlists made before Firebase existed.
+7. **Measured for the first time on real YouTube:** sound and picture are 20-35 ms apart in Chrome on this PC.
+8. **Not verified:** Firebase sign-in, Firestore saving, the rules and "Save for the team" (no Firebase project
+   yet); iPhone Safari and real Android phones, including playing with the screen off; count-in
+   timing by ear; tempo on fast songs; how the shifted audio sounds.

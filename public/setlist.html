@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setlist</title>
+  <!-- setlist.html?id=XYZ is a short alias for ./?setlist=XYZ -->
+  <script>
+    const q = new URLSearchParams(location.search);
+    const u = new URL('./', location.href);
+    if (q.get('id')) u.searchParams.set('setlist', q.get('id'));
+    if (q.get('key')) u.searchParams.set('key', q.get('key'));
+    location.replace(u.href);
+  </script>
+</head>
+<body></body>
+</html>

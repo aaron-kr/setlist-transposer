@@ -1,0 +1,59 @@
+// Talking to our server (search, audio stream, key/tempo analysis).
+
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+// Optional server passcode: ?key=… in a link, remembered on this device.
+const qs = new URLSearchParams(location.search);
+export const accessKey = qs.get('key') || lsGet('st.accessKey') || '';
+if (qs.get('key')) lsSet('st.accessKey', accessKey);
+
+// The server lives next to the pages (same folder), wherever the app is hosted.
+const BASE = new URL('./', location.href);
+
+export function apiUrl(p, q = {}) {
+  const u = new URL(p.replace(/^\//, ''), BASE);
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  if (accessKey) u.searchParams.set('key', accessKey);
+  return u;
+}
+
+export async function apiGet(p, q) {
+  const r = await fetch(apiUrl(p, q));
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error('This server needs an access key. Open the full link you were sent.');
+  if (!r.ok) throw new Error(j.error || `Server error ${r.status}`);
+  return j;
+}
+
+/** The original audio, streamed through our server and pitch-shifted live in the browser. */
+export const streamUrl = v => apiUrl('/api/stream', { v }).href;
+
+/** Look up a song's audio link in the background so a key change later starts in ~1 s. */
+const warmed = new Map();
+export function warm(v) {
+  if (!v || Date.now() - (warmed.get(v) || 0) < 60 * 60 * 1000) return;
+  warmed.set(v, Date.now());
+  fetch(apiUrl('/api/resolve', { v })).then(r => { if (!r.ok) warmed.delete(v); }).catch(() => warmed.delete(v));
+}
+
+/** Original key + tempo + beat times (server, cached per song; ~7 s the first time, then instant). */
+const analyses = new Map();
+export function analyze(v) {
+  if (!analyses.has(v)) {
+    const p = apiGet('/api/analyze', { v });
+    analyses.set(v, p);
+    p.catch(() => analyses.delete(v));
+  }
+  return analyses.get(v);
+}
+
+/** Share link for a setlist page. */
+export function setlistUrl(id) {
+  const u = new URL('./', location.href);
+  u.search = '';
+  u.searchParams.set('setlist', id);
+  if (accessKey) u.searchParams.set('key', accessKey);
+  u.hash = '';
+  return u.href;
+}

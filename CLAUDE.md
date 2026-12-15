@@ -52,11 +52,18 @@ Also update `README.md` when setup, commands or behaviour change.
   **in sync**, following the video's clock (play/pause/seek/speed from YouTube's own
   controls). Key changes only set the shifter's `pitch` parameter, so they are instant. Key 0 is
   the plain embed. Audio-only mode uses the stream alone (lock screen / background).
-- Tests: `npm test` (tests/sync.test.mjs with a fake YouTube player + Web Audio;
-  tests/pitch.test.mjs runs the worklet offline: pitch accuracy, bypass, loudness, speed).
-- `public/js/store.js`: Firestore when `public/js/config.js` has a config, otherwise
-  localStorage. Keys are per video (`songs/{videoId}`); playlists are in `playlists/{id}`.
+- `analyze.js` also finds tempo and beats (`detectTempo`). Half/double tempo can't be decided from the
+  audio (tried, see AI_LOG milestone 5), so the UI has ½× / 2×.
+- Pages: `index.html` + `app.js` (with `?setlist=ID` it is the setlist page), `admin.html` + `admin.js`,
+  `setlist.html` (redirect). Shared: `keys.js` (music maths, `safeUrl`, `esc`), `api.js`, `practice.js`
+  (A–B loop, count-in).
+- `public/js/store.js`: leaders write to Firestore; everyone else writes a 7-day trial in
+  localStorage. `songs/{videoId}` holds the usual key, `playlists/{id}` the setlists; an item's `k`
+  and `sheet` override the song's.
 - `firestore.rules`: public read, writes only by leader emails.
+- Tests: `npm test` (offline), `npm run test:keydetect` (songs in cache), `npm run test:e2e` (headless Chrome
+  + real YouTube; `tests/browser.mjs` is the driver). **Run test:e2e after any UI change and look at the
+  screenshots**: it found five bugs that syntax checks and unit tests had missed.
 
 ## Gotchas
 
@@ -64,6 +71,13 @@ Also update `README.md` when setup, commands or behaviour change.
   on the embed; that is why the server exists.
 - The IFrame API's `getCurrentTime()` updates in coarse steps; `player.js` extrapolates it
   before measuring drift.
+- AudioWorklet exists only on https:// or localhost. On `http://<LAN IP>` `ctx.audioWorklet` is undefined:
+  the app must still play the original key there.
+- SVG elements have no `.hidden` property; use `toggleAttribute('hidden', …)`.
+- Links typed by users go through `safeUrl()` and all text through `esc()` before reaching innerHTML.
+- A slow `--version` probe is not a missing program (cold start can exceed 15 s).
+- YouTube's policies forbid apps from modifying a video's audio: keep this a private band tool. Do not
+  suggest making the current version public (README, "Private tool").
 - Do not kill all `node.exe`. Stop only the PID you started. On this PC `netstat | grep LISTEN`
   misses the listener (it shows odd states); use PowerShell
   `Get-NetTCPConnection -OwningProcess <pid> -State Listen`. A server started from Bash can

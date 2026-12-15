@@ -1,125 +1,162 @@
 # Setlist Transposer
 
 YouTube for worship bands, plus the one feature YouTube is missing: **a saved key for every song.**
-Search YouTube and watch the video (lyrics and subtitles included), and hear it transposed to
-your band's key. Leaders build playlists for the week, and the band opens one link and plays
-straight through, with an optional loop.
+Search YouTube, watch the video (lyrics and subtitles included) and hear it in your band's key.
+Worship leaders build the week's setlist; the team opens one link and plays straight through.
 
-## How it works
+## What it does
 
-```
-Browser                                           Your server (this project)
-┌────────────────────────────────────────┐        ┌──────────────────────────────────────────┐
-│ YouTube player (muted when key ≠ 0)    │        │ /api/search   yt-dlp search, no API key   │
-│   you use YouTube's own controls       │        │ /api/resolve  look up the audio link      │
-│ <audio> original audio ─▶ pitch shifter│ ◀─────│ /api/stream   pass YouTube's audio through │
-│   (Web Audio, real time, like the      │ stream │               (and save a copy to disk so  │
-│   Transpose extension) ─▶ speakers     │        │               the next play is instant)    │
-│   locked to the video's clock          │        └──────────────────────────────────────────┘
-└────────────────────────────────────────┘
-          │ keys + playlists
-          ▼
-   Firebase (Firestore + Google sign-in for 2–4 leaders; anyone with the link can view)
-```
+| Page | For | What's there |
+|---|---|---|
+| `/` | everyone | Search YouTube, open setlists, saved keys |
+| `/?setlist=ID` (or `/setlist.html?id=ID`) | the team | One setlist: date, leader, notes, and for each song the original key, the key to play in, BPM, sheet music and a note. Plays in order without leaving the page |
+| `/admin.html` | worship leaders | Create, edit, reorder and delete setlists |
 
-- **Key 0 is just YouTube.** For any other key, the original audio streams through the server
-  and is **pitch-shifted live in your browser**. Changing the key is instant. The video stays
-  visible (muted) with the audio locked to it.
-- **How fast:** when a song starts, the app looks up its audio link in the background (~3 s on
-  this PC, using a yt-dlp worker that stays running). Pressing − / + after that starts the
-  transposed sound in **~1 s**. Anything played before is served from disk (0.2 s).
-- **Original key is detected automatically** a few seconds after a song starts (6–8 s for a
-  brand-new song, 0.2 s after that), then locked. Double-click it (or tap ✎) to correct it.
-  **Play in** lets you pick the key you want (B → A becomes −2 automatically), and the guitar
-  line suggests capo positions for that key.
-- **Why not exactly like the Transpose extension?** An extension runs inside youtube.com and can
-  reach the video's sound. A website can't reach the sound of a YouTube player it embeds
-  (browser security), so it streams the same audio separately. The pitch shifting itself is the
-  same idea.
-- **Audio only** plays the stream alone, so it keeps going with the phone screen off. Videos whose
-  uploader blocked embedding switch to it automatically.
-- **Keys belong to the song** (`songs/{videoId}`): set it once, and every playlist uses it.
-- **Ads:** key-0 playback is the normal YouTube embed, so ads are blocked by your browser (Brave
-  blocks them). With a transposed key, the sound you hear comes from our stream, not YouTube's player.
+Under the video:
+
+- **Original → Play in → Shift.** The original key is detected (about 7 s for a new song, then
+  instant) and locked; double-click it or tap ✎ to correct it. Pick a key under **Play in** and the
+  shortest shift is worked out (B → A is −2). The guitar line suggests capo positions.
+- **Tempo**, detected. If it came out at half or double speed, tap **2×** or **½×**; double-click to type it.
+- **Sheet music** link (Google Drive or any web link), opened in a new tab.
+- **Practice:** **A** and **B** mark a section, snapped to the nearest beat, and loop it.
+  **Count-in** gives 4 clicks at the song's tempo, then plays from A (or from where you are).
+  Leaders can save a loop as a named section ("Bridge") for the team; right-click one to delete it.
+- **Audio only** keeps playing with the phone screen off.
+
+Keyboard: `-` `=` key down/up · `[` `]` set A/B · `L` loop · `C` count-in · `Space` play/pause ·
+`Shift+N` / `Shift+P` next/previous.
+
+**Which key is used?** A key set in a setlist applies to that setlist only. Otherwise the song's
+usual key is used.
+
+## Who can change what
+
+- **Worship leaders** (signed in with a Google account on the leader list) edit for the whole team.
+- **The team** needs no login: anyone with the link can view and play.
+- **Everyone else gets a trial:** setlists and keys are kept in that browser only and deleted after
+  7 days without changes. Until Firebase is set up, everything is a trial. A leader who signs in
+  can turn their own trial into a team setlist with **Save for the team** in Admin.
 
 ## Setup
 
-Requires Node.js 18+, and Python 3.10+ for fast lookups (optional, but ~3× faster).
+Needs Node.js 18+, and Python 3.10+ for fast lookups (optional).
 
 ```bash
-npm run setup     # downloads yt-dlp (+ its Python version) and ffmpeg into ./bin
+npm run setup     # downloads yt-dlp and ffmpeg into ./bin
 npm start         # http://localhost:8787
 ```
 
-The app works straight away in **local mode** (keys and playlists saved in that browser only).
-To share them with the team, set up Firebase (free Spark plan is plenty):
+If search or playback starts failing, YouTube has probably changed something: run
+`npm run update-ytdlp`.
+
+### Firebase
+
+The free Spark plan is enough.
 
 1. [Firebase console](https://console.firebase.google.com): add a project.
-2. **Authentication**: enable **Google**. Under **Settings → Authorized domains**, add the domain
-   you open the app from (`localhost` is there already).
-3. **Firestore Database**: create it. Under **Rules**, paste [firestore.rules](firestore.rules)
-   with the leaders' Gmail addresses filled in, and publish.
+2. **Authentication**: enable **Google**. Under **Settings → Authorized domains**, add the domain you
+   open the app from (`localhost` is already there).
+3. **Firestore Database**: create it, then under **Rules** paste [firestore.rules](firestore.rules) with the
+   leaders' Gmail addresses filled in, and publish.
 4. **Project settings → Your apps → Web**: copy the config into
-   [public/js/config.js](public/js/config.js), and put the same leader emails in `LEADER_EMAILS`.
+   [public/js/config.js](public/js/config.js) and put the same addresses in `LEADER_EMAILS`.
 
-**YouTube changes often.** If search or downloads start failing, run `npm run update-ytdlp`.
+The rules are the real lock. `LEADER_EMAILS` only decides what the pages show.
 
 ### Settings (environment variables)
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8787` | Port to listen on |
-| `ACCESS_KEY` | (none) | Server passcode. Links need `?key=…`; **Share** adds it once you've opened the app with it |
-| `MAX_JOBS` | `2` | How many downloads/transpositions run at once |
+| `ACCESS_KEY` | (none) | Server passcode. Links then need `?key=…`; **Share** adds it for you |
+| `MAX_JOBS` | `2` | How many downloads/analyses run at once |
 
 ## Letting the band reach it
 
-- **Same Wi-Fi**: open `http://<this-PC's-IP>:8787` on a phone.
-- **From anywhere, private**: [Tailscale](https://tailscale.com) on the server and phones.
-- **From anywhere with a public link**: [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
-  (`cloudflared tunnel --url http://localhost:8787`). **Set `ACCESS_KEY` first**, and add the
-  tunnel's domain to Firebase's authorized domains.
-- YouTube blocks cloud/datacenter IPs more often than home connections, so a home PC or
-  Raspberry Pi is the most reliable host.
+**Phones need an `https://` address to transpose.** Browsers switch off live audio processing on plain
+`http://` addresses, so `http://<this-PC's-IP>:8787` plays songs in their original key only.
 
-## Using it
+- **Private:** [Tailscale](https://tailscale.com) on the server and phones, with
+  [`tailscale serve`](https://tailscale.com/kb/1242/tailscale-serve) for https.
+- **By link:** [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+  (`cloudflared tunnel --url http://localhost:8787`). **Set `ACCESS_KEY` first.**
 
-- **Search**: type in the top bar (or paste a YouTube link to play it directly). Tap a result
-  to play it, or tap **＋** to add it to a playlist.
-- **Key**: under the video, **Original** (detected) → **Play in** (pick a key, or − / +; keyboard
-  `-` / `=`) → **Shift**. Leaders' changes, and detected keys, are saved for everyone.
-- **Playlists**: **Play all**, reorder with ↑ ↓, and **Share** to send the link to the band.
-  Loop button: off → whole playlist → this song.
-- **Tests**: `npm test` (video/audio sync, pitch shifter, key arithmetic and capo).
-  `npm run test:keydetect` checks key detection against songs in `cache/src/`
-  ([tests/key-cases.json](tests/key-cases.json)).
+Add whichever address you use to Firebase's authorized domains.
 
-## Can it run without a server?
+## Do we need a server?
 
-Not with YouTube audio. A browser page can't reach the sound of an embedded YouTube player, and
-it can't fetch YouTube's audio files directly either: YouTube doesn't allow other websites to
-(CORS), and finding the audio link needs yt-dlp. What does work with no server is key-0
-playback (plain YouTube) and the playlists/keys (Firebase). So the plan is one small always-on
-box at home, e.g. a **Raspberry Pi** (Node + Python + ffmpeg all run there; a home connection
-is also less likely to be blocked by YouTube than a cloud server), reached through Tailscale or
-Cloudflare Tunnel.
+| Works with no server | Needs the server |
+|---|---|
+| Setlists, keys, sheet music links, sign-in (Firebase) | Transposing YouTube audio |
+| YouTube videos in their original key | Key and tempo detection |
+| A–B loop; count-in once the tempo is saved | YouTube search (as built now) |
 
-## Notes & limits
+A web page can't reach the sound of an embedded YouTube video, so for a different key the server
+fetches the same audio and the browser shifts it live, in time with the muted video. The server can
+be any computer that's on when the band listens: this PC, a Raspberry Pi or a mini PC. Cloud
+servers are an option, but YouTube blocks them more often than home connections.
 
-- Streaming YouTube audio through your server is against YouTube's Terms of Service. This is a
-  **private practice tool for your own band**; don't run it as a public service.
-- Pitch range is −12 to +12 semitones. The real-time shifter is a phase vocoder (the same family
-  of technique real-time transposers use; what Transpose uses internally isn't public, so
-  quality may differ). It doesn't keep formants, so big shifts on vocals sound a bit
-  "chipmunk"/"giant"; ±1–3 semitones sound natural. The old offline render (`/api/prepare`,
-  ffmpeg rubberband, keeps formants, ~1 min per song) is still on the server but not used by the UI.
-- Lookups: yt-dlp takes 3–4 s just to start on this ARM PC (x64 build under emulation), so
-  `scripts/ytdlp_worker.py` keeps one copy running. A lookup now takes ~2–3 s, almost all of it
-  YouTube's response. (Python here is also x64; a native ARM64 Python would only speed up the
-  one-time worker start.)
-- Key detection: correct on 7 of 8 test recordings; the 8th ("How Great Is Our God") detected
-  Db where C was expected, unresolved (the video may be a different arrangement). It tends to
-  confuse a key with its dominant (G vs D) when unsure; the note says "unsure" then.
-- `cache/src/` keeps one audio file per song played (~4–6 MB), `cache/analysis/` the detected
-  keys. Delete either anytime.
-- Setlist links from version 0.1 (`#s=…`) are no longer read. Playlists now live in Firebase.
+## Private tool, not a public service
+
+As built, this is a **practice tool for one band**. It fetches and keeps copies of YouTube audio, which
+YouTube's terms don't allow, and its rules for apps using the player rule out the central feature
+too. From YouTube's [developer policy guide](https://developers.google.com/youtube/terms/developer-policies-guide),
+apps may not:
+
+- "Offer users the ability to download or separate audio tracks or allow users to modify the audio or
+  video portions of a video"
+- "Allow for background play of the YouTube video player"
+- "charge people a fee for services that are offered free of charge on YouTube"
+
+**A version that could be opened to other bands** would keep the parts that don't touch YouTube's
+audio:
+
+1. Setlists, keys, BPM, capo, sheet-music links, A–B loop and the ordinary YouTube player.
+2. Transposing and detection for **audio files the user supplies**, done entirely in their own browser.
+   `analyze.js` and `pitch-worklet.js` are plain JavaScript, so no server would be needed.
+3. Search through YouTube's official API instead of yt-dlp.
+
+Charging for our own features or showing modest ads may be possible on that basis: the guide asks that
+an app "add sufficient independent value". Read the full
+[developer policies](https://developers.google.com/youtube/terms/developer-policies) and get proper advice before
+launching; this README isn't legal advice.
+
+**CCLI SongSelect:** there is an API, but it was for software partners, and CCLI's
+[API documentation](https://documenter.gw.postman.com/view/metadata/TzseGkmA) reportedly says the programme no longer
+takes new partners. A church membership doesn't include API access, so the app links to sheet music
+instead. Check that your CCLI licence covers how the files are shared.
+
+## Tests
+
+```bash
+npm test                 # sync, pitch shifter, keys and links, practice tools
+npm run test:keydetect   # key and tempo detection on the songs in cache/src/
+npm run test:e2e         # the real app in headless Chrome, with real YouTube (needs internet)
+```
+
+## Known limits
+
+- **Key detection:** 7 of 8 test recordings matched the expected key. "How Great Is Our God" came out as Db where
+  C was expected; unresolved.
+- **Tempo:** all 7 test recordings matched, but all are slow songs. Faster ones may come out at half
+  speed; tap **2×**.
+- **Voices** sound less natural with big shifts; ±1–3 semitones is best.
+- **Count-in** can start slightly late in video mode, because YouTube takes a moment to start.
+- `cache/` keeps one audio file per song (about 4–6 MB). It's safe to delete.
+
+## How it works
+
+```
+Browser                                          Your server
+┌───────────────────────────────────────┐        ┌────────────────────────────────────┐
+│ YouTube player (muted when shifted)   │        │ /api/search   yt-dlp search        │
+│ <audio> ─▶ live pitch shifter ─▶ 🔊   │ ◀───── │ /api/stream   the song's audio     │
+│   kept in time with the video         │        │ /api/analyze  key, tempo, beats    │
+└───────────────────────────────────────┘        └────────────────────────────────────┘
+        │ setlists, keys, links
+        ▼
+   Firebase (leaders write, anyone with the link reads)
+```
+
+More detail for developers is in [CLAUDE.md](CLAUDE.md); the history is in [AI_LOG.md](AI_LOG.md).
