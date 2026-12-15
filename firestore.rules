@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// Paste into Firebase console → Firestore Database → Rules.
+// Anyone with a link can read playlists and saved keys (the band).
+// Only the worship leaders listed below can change anything.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isLeader() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          // 'you@gmail.com',
+          // 'leader2@gmail.com',
+        ];
+    }
+
+    // Saved key per YouTube video. Document id = the 11-character video id.
+    match /songs/{videoId} {
+      allow read: if true;
+      allow write: if isLeader()
+        && videoId.matches('^[A-Za-z0-9_-]{11}$')
+        && (request.resource == null || request.resource.data.k is int);
+    }
+
+    match /playlists/{playlistId} {
+      allow read: if true;
+      allow write: if isLeader()
+        && (request.resource == null || request.resource.data.items is list);
+    }
+  }
+}

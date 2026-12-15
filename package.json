@@ -1,0 +1,17 @@
+{
+  "name": "setlist-transposer",
+  "version": "0.4.0",
+  "description": "YouTube search + playlists for worship bands, with a saved key per song transposed in real time in the browser (yt-dlp stream proxy + Web Audio phase vocoder, Firebase).",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "setup": "node scripts/setup.mjs",
+    "update-ytdlp": "node scripts/setup.mjs --ytdlp-only",
+    "test": "node tests/sync.test.mjs && node tests/pitch.test.mjs && node tests/keys.test.mjs",
+    "test:keydetect": "node tests/key.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

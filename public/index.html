@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Setlist Transposer</title>
+  <meta name="description" content="Search YouTube, save the key for every song, and play your worship setlist transposed.">
+  <meta name="theme-color" content="#14161a">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/" aria-label="Home">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span>Setlist</span>
+    </a>
+    <form id="searchForm" class="search" role="search">
+      <input id="q" type="search" placeholder="Search YouTube" autocomplete="off" enterkeyhint="search" aria-label="Search YouTube">
+      <button type="submit" aria-label="Search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      </button>
+    </form>
+    <button id="authBtn" class="btn ghost auth" type="button" hidden>Sign in</button>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div class="layout">
+    <section class="stage" aria-label="Now playing">
+      <div class="video-wrap">
+        <div id="yt" class="yt"></div>
+        <div id="videoPh" class="video-ph">
+          <img src="icon.svg" alt="" width="48" height="48">
+          <p>Search for a song or open a playlist.<br>Set the key once, and it’s remembered.</p>
+        </div>
+        <div id="audioCover" class="audio-cover" hidden>
+          <img id="audioThumb" alt="">
+          <span>Audio only</span>
+        </div>
+      </div>
+
+      <div class="now">
+        <h1 id="nowTitle" class="now-title"></h1>
+        <p id="nowSub" class="now-sub"></p>
+
+        <div class="keybar" id="keybar" hidden>
+          <div class="kbox orig-box" id="origBox" title="Double-click to change">
+            <span class="kbox-lbl">Original</span>
+            <span class="orig-val">
+              <span id="origVal" class="k-main">…</span>
+              <span id="origNote" class="k-note"></span>
+              <button id="origEdit" class="pencil" type="button" aria-label="Change original key" title="Change original key">✎</button>
+            </span>
+            <select id="origKey" aria-label="Original key of the recording" hidden></select>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="kbox">
+            <span class="kbox-lbl">Play in</span>
+            <div class="key-ctl" role="group" aria-label="Key to play in">
+              <button id="kDown" type="button" aria-label="Key down (−1 semitone)">−</button>
+              <select id="targetKey" aria-label="Key to play in"></select>
+              <button id="kUp" type="button" aria-label="Key up (+1 semitone)">+</button>
+            </div>
+          </div>
+          <div class="kbox shift-box">
+            <span class="kbox-lbl">Shift</span>
+            <span id="shiftVal" class="k-main">±0</span>
+          </div>
+          <span id="saveState" class="save-state"></span>
+        </div>
+        <p id="capo" class="capo" hidden></p>
+        <div id="chip" class="chip" hidden></div>
+
+        <div class="transport" id="transport" hidden>
+          <button id="prevBtn" class="icon-btn" type="button" aria-label="Previous">
+            <svg viewBox="0 0 24 24"><path class="fill" d="M19 20L9 12l10-8z"/><path d="M5 19V5"/></svg>
+          </button>
+          <button id="playBtn" class="play-btn" type="button" aria-label="Play">
+            <svg id="icPlay" viewBox="0 0 24 24"><path class="fill" d="M7 4l13 8-13 8z"/></svg>
+            <svg id="icPause" viewBox="0 0 24 24" hidden><path class="fill" d="M7 4h3v16H7zM14 4h3v16h-3z"/></svg>
+          </button>
+          <button id="nextBtn" class="icon-btn" type="button" aria-label="Next">
+            <svg viewBox="0 0 24 24"><path class="fill" d="M5 4l10 8-10 8z"/><path d="M19 5v14"/></svg>
+          </button>
+          <button id="loopBtn" class="icon-btn" type="button" aria-label="Loop: off" title="Loop: off">
+            <svg viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            <span id="loopOne" class="loop-one" hidden>1</span>
+          </button>
+          <span class="spacer"></span>
+          <button id="addBtn" class="btn ghost small" type="button">+ Playlist</button>
+          <button id="audioOnlyBtn" class="btn ghost small" type="button" aria-pressed="false" title="Keeps playing with the screen off">Audio only</button>
+          <input id="volume" class="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        </div>
+        <div class="seek" id="seekRow" hidden>
+          <span id="tCur" class="t">0:00</span>
+          <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+          <span id="tDur" class="t">0:00</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel" class="panel" aria-live="polite"></section>
+  </div>
+
+  <dialog id="addDialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Add to playlist</h2>
+      <p id="addSong" class="muted"></p>
+      <div id="addList" class="add-list"></div>
+      <div class="new-pl">
+        <input id="newPlName" type="text" placeholder="New playlist name (e.g. Sunday Dec 21)" maxlength="120">
+        <button id="newPlBtn" class="btn primary" type="button">Create &amp; add</button>
+      </div>
+      <div class="dialog-actions"><button class="btn ghost" value="cancel">Close</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <audio id="audio" preload="auto" playsinline></audio>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
