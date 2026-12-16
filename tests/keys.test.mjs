@@ -1,6 +1,6 @@
 // Key arithmetic, capo hints, safe links and YouTube-link parsing (public/js/keys.js).
-import { KEYS, keyName, nearestShift, capoHints, keyLabel, playKey, safeUrl, videoIdFrom } from '../public/js/keys.js';
-import { groupSetlists, nextSunday, localDate, archiveCutoff, archivable } from '../public/js/setlists.js';
+import { KEYS, keyName, nearestShift, capoHints, keyLabel, playKey, safeUrl, videoIdFrom, parseKey, itemShift, itemKey } from '../public/js/keys.js';
+import { groupSetlists, nextSunday, localDate, archiveCutoff, archivable, parseKakao, toKakao, publicUntil } from '../public/js/setlists.js';
 
 let fails = 0;
 const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${JSON.stringify(got)}${ok ? '' : ` (want ${JSON.stringify(want)})`}`); if (!ok) fails++; };
@@ -40,6 +40,37 @@ eq('coming Sunday, early morning local time', nextSunday(new Date(2026, 11, 16, 
 eq('date is local, not UTC', localDate(new Date(2026, 11, 20, 0, 30)), '2026-12-20');
 eq('3-month cut-off at a month end', archiveCutoff(new Date(2026, 4, 31)), '2026-02-28');
 eq('only old, unarchived team setlists', archivable([...lists, { id: 't', date: '2026-01-01', trial: true }], '2026-09-16').map(p => p.id), ['e']);
+
+eq('keys as written', ['Bb', 'F#m', 'C♯', 'Cb', 'H', ''].map(parseKey), [10, 6, 1, 11, null, null]);
+eq('play in A, recording in B', itemShift({ p: 9 }, { o: 11 }), -2);
+eq('key is known before the recording is analysed', [itemShift({ p: 9 }, null), itemKey({ p: 9 }, null)], [0, 'A']);
+eq('a chosen shift wins', itemKey({ k: 2, p: 0 }, { o: 7 }), 'A');
+
+// The team's real KakaoTalk format
+const msg = `12/20 Advent 4 (Love)
+
+1. Noel [A](*B)
+https://tinyurl.com/Noel-YT
+
+https://tinyurl.com/Noel-keys
+
+2. Joy to the World / The Joy [C]
+https://tinyurl.com/JttWtJ-YT
+
+https://tinyurl.com/JttWtJ-keys
+
+5. Hymns: Angels(Glory to God) [E](*A)
+https://tinyurl.com/mru7pt8j
+
+https://tinyurl.com/4cnwdh6y`;
+const p = parseKakao(msg, new Date(2026, 11, 16));
+eq('KakaoTalk: date and title', [p.date, p.t], ['2026-12-20', 'Advent 4 (Love)']);
+eq('KakaoTalk: songs', p.songs.map(s => [s.t, s.key, s.star, s.links.length]), [['Noel', 'A', 'B', 2], ['Joy to the World / The Joy', 'C', undefined, 2], ['Hymns: Angels(Glory to God)', 'E', 'A', 2]].map(x => x));
+eq('KakaoTalk: January list pasted in December is next year', parseKakao('1/3 New Year\n1. Song', new Date(2026, 11, 16)).date, '2027-01-03');
+eq('ordinary text is not a setlist', parseKakao('goodness of god'), null);
+const again = toKakao({ t: p.t, date: p.date, items: p.songs.map(s => ({ t: s.t, star: s.star, key: s.key, link: s.links[0], sheet: s.links[1] })) }, it => it.key);
+eq('KakaoTalk: written back exactly as it came', again, msg.replace('5. Hymns', '3. Hymns'));
+eq('public until midnight at the end of Sunday in Korea', publicUntil('2026-12-20').toISOString(), '2026-12-20T15:00:00.000Z');
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

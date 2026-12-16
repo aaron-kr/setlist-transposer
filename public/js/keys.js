@@ -49,3 +49,25 @@ export function videoIdFrom(s, { allowBareId = false } = {}) {
   if (host !== 'youtube.com') return null;
   return (u.searchParams.get('v') || u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/)?.[1] || '').match(/^[A-Za-z0-9_-]{11}$/)?.[0] || null;
 }
+
+/** "Bb" → 10, "F#m" → 6, "C♯" → 1; null if it isn't a key. */
+export function parseKey(s) {
+  const m = /^([A-G])([b#♭♯]?)m?$/.exec(String(s || '').trim());
+  if (!m) return null;
+  return ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]] + (/[#♯]/.test(m[2]) ? 1 : m[2] ? 11 : 0)) % 12;
+}
+
+/**
+ * Semitones to shift a setlist item. A setlist stores the shift (k) or, when it was made before the
+ * recording's key was known, the key to play in (p). Otherwise the song's usual shift applies.
+ */
+export function itemShift(item, song) {
+  if (item?.k !== undefined) return item.k;
+  if (item?.p !== undefined) return song?.o != null ? nearestShift(song.o, item.p) : 0;
+  return song?.k ?? 0;
+}
+/** Name of the key a setlist item is played in, or '' if unknown. */
+export function itemKey(item, song) {
+  if (song?.o != null) return keyName(song.o + itemShift(item, song), song.m);
+  return item?.p !== undefined ? keyName(item.p) : '';
+}

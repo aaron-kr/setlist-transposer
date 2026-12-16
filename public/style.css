@@ -350,3 +350,18 @@ a.btn.primary { color: var(--accent-ink); }
   body[data-page="setlist"] .search { display: none; }
   .who { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- v0.7: passcode screen, songs without video, team access ---------- */
+body.locked .layout, body.locked .admin, body.locked .search, body.locked #adminLink, body.locked #trialNote, body.locked #banner { display: none !important; }
+.gate { max-width: 520px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 14px; }
+.gate-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 10px; }
+.gate-card h1 { font-size: 1.4rem; margin: 0; } .gate-card h2 { font-size: 1.05rem; margin: 0; } .gate-card p { margin: 0; }
+.gate-songs { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; font-weight: 600; }
+.btn.big { padding: 11px 18px; font-size: 1rem; text-align: center; }
+.gate-err { color: var(--err); font-size: .88rem; } .gate-err:empty { display: none; }
+.no-video { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font-size: .72rem; font-weight: 700; }
+.field-form { display: grid; gap: 8px; padding: 10px; margin-top: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.field-form p { margin: 0; } .field-form .btn { justify-self: start; }
+.field-form input { min-width: 0; width: 100%; }
+.ed-add h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+body.locked .top .auth { margin-left: auto; }

@@ -60,10 +60,15 @@ Also update `README.md` when setup, commands or behaviour change.
 - `public/js/store.js`: leaders write to Firestore; everyone else writes a 7-day trial in
   localStorage. `songs/{videoId}` holds the usual key, `playlists/{id}` the setlists; an item's `k`
   and `sheet` override the song's.
-- `firestore.rules`: public read; writes only by leaders, listed in the private `leaders` collection (document ID =
-  lowercase email). `reports`: anyone creates, leaders read. Run `npm run test:firebase` after any change, and
+- `firestore.rules`: leaders write (private `leaders` collection, document ID = lowercase email). The team reads:
+  a phone signs in anonymously and writes the passcode to `members/{uid}`; it must equal `settings/team.code`.
+  Outsiders can only get `shared/{id}` (titles + videos) until its `until` time. `savePlaylist` keeps `shared` in step. `reports`: anyone creates, leaders read. Run `npm run test:firebase` after any change, and
   tell the owner to paste the new rules into the console.
 - `setlists.js`: next / past / archived grouping, local dates. `report.js`: Beta badge and report dialog.
+- `gate.js`: welcome/passcode screen; the app behind it starts when `store.access` becomes `team`.
+- Setlist items: `k` shift, or `p` key to play in until the original key is known (`itemShift`, `itemKey`). `v` can be
+  missing (no YouTube video), so never assume it. `parseKakao`/`toKakao` must round-trip the team's message exactly.
+- `settings/server` {url, key} overrides `API_BASE`, except on localhost.
 - `config.js`: `API_BASE` (pages hosted apart from the server), `BETA`, `ISSUES_URL`.
 - Tests: `npm test` (offline), `npm run test:keydetect` (songs in cache), `npm run test:e2e` (headless Chrome
   + real YouTube; `tests/browser.mjs` is the driver). **Run test:e2e after any UI change and look at the
@@ -71,6 +76,8 @@ Also update `README.md` when setup, commands or behaviour change.
 
 ## Gotchas
 
+- **Nothing private may go into `shared/{id}`**: no keys, notes or sheet music links.
+- `test:e2e` and `test:firebase` both run on the local emulators; `?emulator=1` sticks for the browser session.
 - **Never put an email address in `public/`, the rules, the docs or any publicly readable Firestore document.**
 - The page updates first and saves in the background. Don't make the UI wait for a save or for focus to leave.
 - Use `localDate()`, never `toISOString().slice(0, 10)`, for calendar dates: in Korea that is yesterday until 9 am.

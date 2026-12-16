@@ -7,11 +7,21 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
 // Optional server passcode: ?key=… in a link, remembered on this device.
 const qs = new URLSearchParams(location.search);
-export const accessKey = qs.get('key') || lsGet('st.accessKey') || '';
+let accessKey = qs.get('key') || lsGet('st.accessKey') || '';
 if (qs.get('key')) lsSet('st.accessKey', accessKey);
 
 // Our server: next to the pages by default, or at API_BASE when the pages are hosted elsewhere.
-const BASE = API_BASE ? new URL(API_BASE.replace(/\/*$/, '/')) : new URL('./', location.href);
+let BASE = API_BASE ? new URL(API_BASE.replace(/\/*$/, '/')) : new URL('./', location.href);
+
+/**
+ * Leaders can set the server's address and key in Admin → Team access, so moving the server needs no
+ * new upload. On localhost the local server is always used.
+ */
+export function setServer({ url, key } = {}) {
+  if (key) accessKey = key;
+  if (!url || location.hostname === 'localhost') return;
+  try { const u = new URL(url.replace(/\/*$/, '/')); if (/^https?:$/.test(u.protocol)) BASE = u; } catch {}
+}
 
 export function apiUrl(p, q = {}) {
   const u = new URL(p.replace(/^\//, ''), BASE);
@@ -55,7 +65,6 @@ export function setlistUrl(id) {
   const u = new URL('./', location.href);
   u.search = '';
   u.searchParams.set('setlist', id);
-  if (accessKey) u.searchParams.set('key', accessKey);
   u.hash = '';
   return u.href;
 }

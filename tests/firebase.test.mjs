@@ -2,10 +2,9 @@
 // (firebase emulators:exec starts it; project "demo-setlist" can never reach the real one).
 import os from 'node:os';
 import path from 'node:path';
-import { launch, sleep } from './browser.mjs';
+import { launch, sleep, seed, DB, PASSCODE } from './browser.mjs';
 
 const OUT = process.argv[2] || os.tmpdir();
-const DB = 'http://127.0.0.1:8181/v1/projects/demo-setlist/databases/(default)/documents';
 let fails = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) fails++; };
 
@@ -26,7 +25,30 @@ await expect('signed-in non-leader cannot', 'no', 'PATCH', 'playlists/r2', { as:
 await expect('anonymous cannot', 'no', 'PATCH', 'playlists/r3', { fields: list });
 await expect('unverified email cannot', 'no', 'PATCH', 'playlists/r4', { as: token(LEADER, false), fields: list });
 await expect('leader can save a song with only a detected key', 'ok', 'PATCH', 'songs/XtwIT8JjddM', { as: leader, fields: { o: { integerValue: 7 } } });
-await expect('anyone can read a setlist', 'ok', 'GET', 'playlists/r1');
+await expect('an outsider cannot read a setlist', 'no', 'GET', 'playlists/r1');
+await expect('an outsider cannot read songs (sheet music links)', 'no', 'GET', 'songs/XtwIT8JjddM');
+// the passcode
+const phone = token('phone1'), code = c => ({ fields: { code: { stringValue: c } } });
+await expect('a member cannot set the passcode', 'no', 'PATCH', 'settings/team', { as: member, ...code('mine12345') });
+await expect('a passcode needs 8 characters', 'no', 'PATCH', 'settings/team', { as: leader, ...code('short') });
+await expect('no passcode set: nobody gets in with an empty one', 'no', 'PATCH', 'members/phone1', { as: phone, ...code('') });
+await expect('leader sets the passcode', 'ok', 'PATCH', 'settings/team', { as: leader, ...code('firstcode') });
+await expect('a wrong passcode is refused', 'no', 'PATCH', 'members/phone1', { as: phone, ...code('guess1234') });
+await expect('nobody can read the passcode', 'no', 'GET', 'settings/team', { as: phone });
+await expect('the right passcode lets a phone in', 'ok', 'PATCH', 'members/phone1', { as: phone, ...code('firstcode') });
+await expect('...only that phone', 'no', 'PATCH', 'members/phone2', { as: phone, ...code('firstcode') });
+await expect('a team phone can read setlists', 'ok', 'GET', 'playlists/r1', { as: phone });
+await expect('a team phone cannot change them', 'no', 'PATCH', 'playlists/r1', { as: phone, fields: list });
+await expect('leader changes the passcode', 'ok', 'PATCH', 'settings/team', { as: leader, ...code('secondcode') });
+await expect('the old passcode stops working at once', 'no', 'GET', 'playlists/r1', { as: phone });
+// the public part of a setlist
+const until = ms => ({ ...list, until: { timestampValue: new Date(Date.now() + ms).toISOString() } });
+await call('PATCH', 'shared/now', { as: 'owner', fields: until(3600e3) });
+await call('PATCH', 'shared/over', { as: 'owner', fields: until(-1000) });
+await expect('anyone can see the public part before the date ends', 'ok', 'GET', 'shared/now');
+await expect('nobody outside can see it afterwards', 'no', 'GET', 'shared/over');
+await expect('public setlists cannot be listed', 'no', 'GET', 'shared');
+await expect('sheet music can never be put in the public part', 'no', 'PATCH', 'shared/now', { as: leader, fields: { ...until(3600e3), notes: { stringValue: 'x' } } });
 await expect('nobody can list the leaders, not even a leader', 'no', 'GET', 'leaders', { as: leader });
 await expect('a member cannot look up a leader', 'no', 'GET', `leaders/${LEADER.toLowerCase()}`, { as: member });
 await expect('a member cannot make themselves a leader', 'no', 'PATCH', 'leaders/member@example.com', { as: member, fields: {} });
@@ -38,10 +60,21 @@ await call('DELETE', 'songs/XtwIT8JjddM', { as: 'owner' });
 // ---------- the app ----------
 // The emulator speaks HTTP/1.1, where Chrome allows 6 connections per address, and pages kept for the
 // Back button hold theirs: after a few page loads saves would freeze. (The real service uses HTTP/2.)
-const b = await launch({ chromeArgs: ['--disable-features=BackForwardCache'] });
+const b = await launch({ chromeArgs: ['--disable-features=BackForwardCache', '--host-resolver-rules=MAP band.test 127.0.0.1'] });
 const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, '— ' + e.message.split('\n')[0]); } };
 const admin = h => b.goto(`admin.html?emulator=1${h}`);
 try {
+  await step('outsider', async () => {
+    await seed('settings/team', { code: { stringValue: PASSCODE.replace(/ /g, '') } });
+    await b.goto('./?emulator=1');
+    await b.waitFor(`document.querySelector('#gate h1')`, 'welcome');
+    check('the home page shows only a welcome and the passcode box', await b.evaluate(`getComputedStyle(document.querySelector('.layout')).display === 'none' && getComputedStyle(document.querySelector('.search')).display === 'none'`));
+    await b.shot(path.join(OUT, 'fb-3-welcome.png'));
+    await b.evaluate(`(() => { document.querySelector('#joinCode').value = 'wrong code'; document.querySelector('#joinForm').requestSubmit(); })()`);
+    await b.waitFor(`document.querySelector('#joinErr').textContent.includes('isn’t the current passcode')`, 'wrong passcode message');
+    check('a wrong passcode is explained', true);
+  });
+
   await step('report', async () => {
     await b.goto('./?emulator=1&key=secret');
     await b.click('#reportOpen');
@@ -52,6 +85,7 @@ try {
 
   await step('trial → team', async () => {
     await admin('#new');
+    await b.join();
     await b.waitFor(`!!document.querySelector('#fTitle')`, 'editor');
     await b.evaluate(`(() => { const t = document.querySelector('#fTitle'); t.focus(); t.value = 'Sunday'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#addQ').value = 'https://youtu.be/XtwIT8JjddM'; document.querySelector('#addForm').requestSubmit(); })()`);
     await b.waitFor(`document.querySelector('[data-f=key]')`, 'detected key', 60000);
@@ -64,11 +98,71 @@ try {
     check('leader is recognised from the private list', true);
     await b.click('[data-tool=promote]');
     await b.waitFor(`document.querySelector('#toast').textContent.includes('Saved for the team')`, 'promoted');
-    const raw = await (await fetch(`${DB}/playlists`)).text(), p = JSON.parse(raw).documents[0].fields;
+    const all = async c => (await fetch(`${DB}/${c}`, { headers: { Authorization: 'Bearer owner' } })).text();
+    const raw = await all('playlists'), p = JSON.parse(raw).documents[0].fields;
     check('trial setlist is saved for the team with its key', p.t.stringValue === 'Sunday' && p.items.arrayValue.values[0].mapValue.fields.k.integerValue === '2');
     await sleep(1500);
-    const songs = await (await fetch(`${DB}/songs`)).text();
-    check('no email address in anything the public can read', !/@/.test(raw + songs), `(${(JSON.parse(songs).documents || []).length} song saved)`);
+    const songs = await all('songs');
+    check('no email address in any saved song or setlist', !/@/.test(raw + songs + await all('shared')), `(${(JSON.parse(songs).documents || []).length} song saved)`);
+  });
+
+  await step('KakaoTalk setlist', async () => {
+    const msg = `12/20 Advent 4 (Love)
+
+1. Noel [A](*B)
+https://tinyurl.com/Noel-YT
+
+https://tinyurl.com/Noel-keys
+
+2. Your Grace is Enough [G](*A)
+https://tinyurl.com/YGiE-YT
+
+https://tinyurl.com/YGiE-drive
+
+3. Hymns: Angels(Glory to God) [E](*A)
+https://tinyurl.com/mru7pt8j
+
+https://tinyurl.com/4cnwdh6y`;
+    await b.evaluate(`(() => { document.querySelector('#newBtn').click(); })()`); await sleep(500);
+    await b.evaluate(`(() => { document.querySelector('#kakaoBtn').click(); document.querySelector('#kakaoText').value = ${JSON.stringify(msg)}; document.querySelector('#kakaoDialog button[value=add]').click(); })()`);
+    await b.waitFor(`document.querySelectorAll('.ed-item').length === 3`, 'three songs', 30000);
+    check('title and date are filled in', (await b.evaluate(`document.querySelector('#fTitle').value + '|' + document.querySelector('#fDate').value.slice(5)`)) === 'Advent 4 (Love)|12-20');
+    await b.waitFor(`/Orig\\s*B/.test(document.querySelector('.ed-item').textContent)`, 'key of Noel', 60000);
+    const row = await b.evaluate(`(() => { const r = document.querySelector('.ed-item'); return r.querySelector('[data-f=key]').selectedOptions[0].textContent + r.querySelector('.f-shift').textContent; })()`);
+    check('Noel: recording in B, played in A, shift −2', row === 'A−2', `(${row})`);
+    check('the song without a YouTube video is kept', await b.evaluate(`(() => { const r = document.querySelectorAll('.ed-item')[2]; return !!r.querySelector('.no-video') && r.textContent.includes('Recording') && r.querySelector('[data-f=key]').value === '4'; })()`));
+    await sleep(1500);
+    await b.evaluate(`(() => { window.copied = ''; navigator.clipboard.writeText = async t => { window.copied = t; }; document.querySelector('[data-tool=kakao]').click(); })()`); await sleep(300);
+    const out = await b.evaluate('window.copied');
+    check('copied back in the same format, with short YouTube links', out.includes('1. Noel [A](*B)\nhttps://youtu.be/hKgBtZru4HA\n\nhttps://tinyurl.com/Noel-keys') && /▶ http\S+setlist=/.test(out), `(${out.length} characters; original ${msg.length})`);
+    await b.shot(path.join(OUT, 'fb-4-kakao.png'));
+    const id = await b.evaluate('location.hash.slice(1)');
+    const sh = JSON.parse(await (await fetch(`${DB}/shared/${id}`)).text());
+    check('public part: titles and videos only, until Monday 0:00 in Korea', !/tinyurl|"p"|star/.test(JSON.stringify(sh)) && sh.fields.until.timestampValue.startsWith(`${new Date().getFullYear()}-12-20T15:00:00`));
+
+    // the same link on someone else's phone (a different address, so nothing is remembered)
+    const other = b.base.replace('localhost', 'band.test');
+    await b.goto(`${other}?emulator=1&setlist=${id}`);
+    await b.waitFor(`document.querySelector('#ytList')`, 'YouTube button');
+    const seen = await b.evaluate(`document.querySelector('#gate').innerHTML`);
+    check('an outsider sees titles and a YouTube playlist, no keys or sheet music', seen.includes('Noel') && seen.includes('watch_videos?video_ids=hKgBtZru4HA,ToCKRkM-OOQ') && !/tinyurl|\(\*/.test(seen));
+    await b.shot(path.join(OUT, 'fb-5-outsider.png'));
+    await b.join();
+    await b.waitFor(`document.querySelectorAll('.sl-row').length === 3`, 'full setlist');
+    check('with the passcode the same link opens the full setlist', (await b.evaluate(`document.querySelector('.sl-row').textContent`)).includes('Sheet'));
+    await b.goto(`${other}?setlist=${id}`);
+    await b.waitFor(`document.querySelectorAll('.sl-row').length === 3`, 'remembered');
+    check('the phone is remembered', true);
+    await b.shot(path.join(OUT, 'fb-6-setlist.png'));
+    await seed('settings/team', { code: { stringValue: 'changedcode' } });
+    await seed('shared/' + id, { ...sh.fields, until: { timestampValue: new Date(Date.now() - 1000).toISOString() } });
+    await b.goto(`${other}?setlist=${id}`);
+    await b.waitFor(`document.querySelector('#gate h1')?.textContent.includes('isn’t public any more')`, 'closed after the date');
+    check('new passcode and past date: the link is closed', await b.evaluate(`document.body.classList.contains('locked')`));
+    await seed('settings/team', { code: { stringValue: PASSCODE.replace(/ /g, '') } });
+    await fetch(`${DB}/playlists/${id}`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+    await admin('');
+    await b.waitFor(`document.querySelector('#reportsBox details')`, 'admin again');
   });
 
   await step('reports', async () => {

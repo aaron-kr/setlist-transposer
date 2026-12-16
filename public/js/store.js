@@ -1,27 +1,39 @@
 // Data layer.
 //
-// Official data lives in Firestore and only worship leaders (signed in with a listed Google
-// account, listed in the private "leaders" collection) can change it. Everyone else, and everyone while Firebase isn't set up yet, works
-// in a TRIAL: setlists and keys are kept in this browser only and deleted after 7 days.
+// Three kinds of visitor:
+//   leader  signed in with a Google account listed in the private "leaders" collection: edits for all
+//   team    entered the team passcode once on this device (anonymous Firebase sign-in): sees everything;
+//           their own setlists and keys are a TRIAL, kept in this browser and deleted after 7 days
+//   others  see only shared/{id}: titles and videos of one setlist, until its Sunday is over
+// firestore.rules enforces all of this; the code here only follows it.
 //
 //   songs/{videoId}     { k, o?, m?, oa?, oc?, bpm?, sheet?, sec?, t, ch?, updatedAt }
 //     k = default shift (semitones), o = original key 0-11 (C..B), m = minor, oa = auto-detected,
 //     oc = detection confidence, bpm = tempo, sheet = sheet-music link, sec = [{n, a, b}] sections
 //   playlists/{id}      { t, date?, leader?, notes?, archived?, items: [{ v, t, ch?, k?, sheet?, n? }], updatedAt }
-//     item.k overrides the song's key for this setlist; item.sheet overrides the song's sheet link.
+//     item.k overrides the song's key for this setlist (item.p = key to play in, until k is known);
+//     item.sheet overrides the song's sheet link; item.star = the "(*B)" key in KakaoTalk messages;
+//     an item without a video has v missing and may have link (e.g. a recording on Google Drive)
+//   shared/{id}         { t, date, until, items: [{ v, t }] }   what outsiders may see
+//   settings/team { code } · settings/server { url?, key? } · members/{uid} { code } · reports/{id}
 
 import { firebaseConfig } from './config.js';
-import { archivable, byDateDesc } from './setlists.js';
+import { archivable, byDateDesc, publicUntil } from './setlists.js';
+import { setServer } from './api.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2';
 const TRIAL_DAYS = 7;
-const EMULATOR = location.hostname === 'localhost' && new URLSearchParams(location.search).has('emulator');
+// Tests only: ?emulator=1 on this computer switches to a local copy of Firebase for the browser session.
+const EMULATOR = ['localhost', 'band.test'].includes(location.hostname) && (() => {
+  try { if (new URLSearchParams(location.search).has('emulator')) sessionStorage.setItem('st.emulator', '1'); return !!sessionStorage.getItem('st.emulator'); } catch { return false; }
+})();
+export const normalizeCode = c => String(c || '').toLowerCase().replace(/\s+/g, '');
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const DAY = 24 * 3600 * 1000;
 
 const SONG_FIELDS = ['k', 'o', 'm', 'oa', 'oc', 'bpm', 'sheet', 'sec', 't', 'ch'];
-const ITEM_FIELDS = ['v', 't', 'ch', 'k', 'sheet', 'n'];
+const ITEM_FIELDS = ['v', 't', 'ch', 'k', 'p', 'star', 'link', 'sheet', 'n'];
 
 function clean(obj, fields) {
   const out = {};
@@ -40,7 +52,7 @@ function cleanPlaylist(pl) {
       it.t = String(it.t || '').slice(0, 200);
       if (it.n) it.n = String(it.n).slice(0, 300);
       if (it.sheet) it.sheet = String(it.sheet).slice(0, 1000);
-      if (it.k !== undefined) it.k = Math.round(Number(it.k)) || 0;
+      if (it.k !== undefined) { it.k = Math.round(Number(it.k)) || 0; delete it.p; }
       return it;
     }),
   };
@@ -57,6 +69,8 @@ class Store extends EventTarget {
     this.trialLists = new Map();
     this.ready = false;
     this._leader = false;
+    this.access = firebaseConfig ? 'checking' : 'team'; // 'checking' | 'none' | 'team'
+    this._seq = 0;
     this._fb = null;
   }
 
@@ -86,18 +100,66 @@ class Store extends EventTarget {
       this._fb = { auth, fs, a: auth.getAuth(fbApp), db: fs.getFirestore(fbApp) };
       this.mode = 'firebase';
       this._useEmulators();
-      auth.onAuthStateChanged(this._fb.a, async user => {
-        const leader = await this._checkLeader(user);
-        if (this._fb.a.currentUser !== user) return; // signed out or switched meanwhile
-        this.user = user; this._leader = leader; this._emit('auth');
-      });
-      await this.refresh();
+      await new Promise(resolve => auth.onAuthStateChanged(this._fb.a, user => this._onUser(user).finally(resolve)));
     } catch (e) {
       console.error('Firebase failed', e);
-      this.mode = 'local'; this._fb = null;
-      this._emit('error', { message: 'Could not connect to Firebase. Only trial setlists (this device) are available.' });
+      this.mode = 'local'; this._fb = null; this._setAccess('none');
+      this._emit('error', { message: 'Could not connect. Please check your internet connection and reload.' });
     }
   }
+
+  // ---------- who is this? ----------
+  async _onUser(user) {
+    const seq = ++this._seq;
+    const leader = await this._checkLeader(user);
+    if (seq !== this._seq) return; // signed out or switched meanwhile
+    this.user = user?.isAnonymous ? null : user;
+    this._leader = leader;
+    let ok = !!user && await this._loadTeamData();
+    if (!ok && this._savedCode()) ok = await this.join(this._savedCode()).then(() => true, () => false);
+    if (seq === this._seq) { this._setAccess(ok ? 'team' : 'none'); this._emit('auth'); }
+  }
+  _savedCode() { return lsGet('st.teamCode') || ''; }
+  _setAccess(a) { this.access = a; this._emit('access'); }
+  async _loadTeamData() {
+    const { fs, db } = this._fb;
+    try {
+      const [server] = await Promise.all([fs.getDoc(fs.doc(db, 'settings', 'server')), this.refresh()]);
+      setServer(server.data());
+      return true;
+    } catch (e) { if (e.code !== 'permission-denied') console.warn('Could not load the team data', e); return false; }
+  }
+  /** Enter the team passcode. It is remembered on this device until the passcode changes. */
+  async join(input) {
+    const code = normalizeCode(input);
+    if (!this._fb) throw new Error('Could not connect. Please reload and try again.');
+    const { auth, fs, a, db } = this._fb;
+    try {
+      const user = a.currentUser || (await auth.signInAnonymously(a)).user;
+      await fs.setDoc(fs.doc(db, 'members', user.uid), { code, at: fs.serverTimestamp() });
+    } catch (e) {
+      if (e.code === 'permission-denied') { lsSet('st.teamCode', ''); throw new Error('That isn’t the current passcode. Please ask a worship leader.'); }
+      if (/operation-not-allowed|admin-restricted/.test(e.code || '')) throw new Error('Passcodes aren’t switched on yet (Firebase → Authentication → Anonymous).');
+      throw new Error('Could not connect. Please try again.');
+    }
+    lsSet('st.teamCode', code);
+    if (!await this._loadTeamData()) throw new Error('Could not load the setlists. Please try again.');
+    this._setAccess('team');
+  }
+  /** What anyone with the link may see; null once its Sunday is over. */
+  async sharedSetlist(id) {
+    if (!this._fb) return null;
+    const { fs, db } = this._fb;
+    try { const d = await fs.getDoc(fs.doc(db, 'shared', id)); return d.exists() ? d.data() : null; } catch { return null; }
+  }
+  // leaders: passcode and server address
+  async getSettings() {
+    const { fs, db } = this._fb;
+    const [team, server] = await Promise.all(['team', 'server'].map(x => fs.getDoc(fs.doc(db, 'settings', x))));
+    return { code: team.data()?.code || '', url: server.data()?.url || '', key: server.data()?.key || '' };
+  }
+  async saveTeamCode(code) { const { fs, db } = this._fb; await fs.setDoc(fs.doc(db, 'settings', 'team'), { code: normalizeCode(code) }); }
+  async saveServer(s) { const { fs, db } = this._fb; await fs.setDoc(fs.doc(db, 'settings', 'server'), clean(s, ['url', 'key'])); setServer(s); }
 
   /** Tests only (npm run test:firebase): use a local copy of Firebase, never the real project. */
   _useEmulators() {
@@ -147,6 +209,7 @@ class Store extends EventTarget {
   async signIn() {
     if (!this._fb) throw new Error('Firebase isn’t set up yet (see README → Firebase).');
     const { auth, a } = this._fb;
+    if (/KAKAOTALK/i.test(navigator.userAgent)) throw new Error('Google sign-in doesn’t work inside KakaoTalk. Please open this page in Chrome or Safari.');
     await auth.signInWithPopup(a, new auth.GoogleAuthProvider());
   }
   async signOut() { await this._fb.auth.signOut(this._fb.a); }
@@ -213,7 +276,11 @@ class Store extends EventTarget {
     const saved = { ...doc, id, updatedAt: Date.now() };
     this.playlists.set(id, saved); this._emit('change');
     const { fs, db } = this._fb;
-    await fs.setDoc(fs.doc(db, 'playlists', id), { ...doc, updatedAt: fs.serverTimestamp() });
+    const batch = fs.writeBatch(db), pub = fs.doc(db, 'shared', id);
+    batch.set(fs.doc(db, 'playlists', id), { ...doc, updatedAt: fs.serverTimestamp() });
+    if (doc.date) batch.set(pub, { t: doc.t, date: doc.date, until: fs.Timestamp.fromDate(publicUntil(doc.date)), items: doc.items.filter(i => i.v).map(i => ({ v: i.v, t: i.t })) });
+    else batch.delete(pub); // without a date there is no end to public viewing, so there is none
+    await batch.commit();
     return saved;
   }
 
@@ -222,7 +289,9 @@ class Store extends EventTarget {
     if (!this.canEdit) throw new Error('Sign in as a worship leader to delete setlists');
     this.playlists.delete(id);
     const { fs, db } = this._fb;
-    await fs.deleteDoc(fs.doc(db, 'playlists', id));
+    const batch = fs.writeBatch(db);
+    batch.delete(fs.doc(db, 'playlists', id)); batch.delete(fs.doc(db, 'shared', id));
+    await batch.commit();
     this._emit('change');
   }
 
@@ -232,7 +301,7 @@ class Store extends EventTarget {
     if (!p || !this.canEdit) throw new Error('Sign in as a worship leader to save this for the team');
     const { id: _id, trial, expires, ...rest } = p;
     const saved = await this.savePlaylist(rest); // no id → new official setlist
-    for (const v of new Set(p.items.map(i => i.v))) {
+    for (const v of new Set(p.items.map(i => i.v).filter(Boolean))) {
       const t = this.trialSongs.get(v); if (!t) continue;
       await this.saveSong(v, { ...clean(t, SONG_FIELDS), ...clean(this.songs.get(v) || {}, SONG_FIELDS) }); // team's values win
       this.trialSongs.delete(v);

@@ -353,3 +353,40 @@ GitHub account to report problems.
    14 of 14 saves worked once that was ruled out.
 10. **Not verified:** Google sign-in on the real project (tested only on the emulator), the real DreamHost and
     Tailscale set-up, real phones.
+
+## Milestone 7: team passcode, public links that expire, KakaoTalk in and out, unattended server — 2026-12-16
+
+**Tool(s) used:** Claude Code (Opus 5.5) in VS Code, Firebase CLI emulators, headless Chrome, web search (DreamHost,
+PM2, YouTube blocking of data-centre addresses).
+
+**What I asked for:** The page matched to our real KakaoTalk setlist. Only the shared setlist visible to outsiders,
+until midnight after its Sunday in Korea; ideally they would get a YouTube playlist instead, which I thought was
+impossible. A team passcode entered once per phone. A system that runs without me while I'm abroad, maybe on my
+DreamHost VPS.
+
+**What I kept as-is:** The player, the Admin layout, trial mode for members, the leader list.
+
+**What I changed or rejected, and why:**
+- **The YouTube fallback is possible:** YouTube builds a playlist from a link with the video IDs in it. I don't need a
+  second list. The link format isn't documented, so YouTube could drop it.
+- **Outsiders see a page with the titles and a YouTube button,** not an automatic redirect. A redirect would also send
+  away team members who haven't entered the passcode yet.
+- **A separate public copy of each setlist** holds only titles and videos, with an end time the database checks. The
+  full setlist is never readable without the passcode.
+- **The passcode is checked by the database rules,** using an anonymous sign-in per phone. No server is needed, and
+  changing it locks out every phone.
+- **KakaoTalk:** paste our message to create a setlist, copy one out in the same format.
+- **Server address and key are set in Admin,** so the server can move without uploading anything.
+- **For running unattended:** PM2 settings, a daily yt-dlp update with checksum check, a limit on saved recordings, and
+  `npm run check-youtube` to find out whether YouTube blocks the VPS before relying on it.
+- **Not built yet:** a marketing page with screenshots. The welcome page covers it until a public version exists.
+
+**Something the AI got wrong that I had to catch:**
+1. **It left every setlist and sheet music link readable by anyone** through milestone 6, and only raised it as a question
+   at the end. Now closed.
+2. It assumed every song has a YouTube video. Song 5 in my real setlist has a Google Drive recording instead.
+3. It first read `(*B)` as the recording's key. Noel fits, but "Your Grace is Enough" is marked `(*A)` and its recording is
+   in G. Not resolved: I need to say what the star means.
+4. The daily update could have stopped retrying after a half-finished download. Found on re-reading.
+5. **Not verified:** the real VPS (YouTube may block it), PM2 and the proxy there, anonymous sign-in on the real
+   project, KakaoTalk's built-in browser, and real phones.

@@ -37,16 +37,34 @@ each can be restored.
 **Which key is used?** A key set in a setlist applies to that setlist only. Otherwise the song's
 usual key is used.
 
-## Who can change what
+## Who sees what
 
-- **Worship leaders** (signed in with a Google account on the private leader list) edit for the whole team.
-- **The team** needs no login to view, play or use **Report a problem**. Only leaders can read the reports
-  (Admin → Problem reports), where one click turns a report into a GitHub issue.
-- **Anyone who finds the address can see every setlist, including its sheet-music links.** Share the address
-  with that in mind.
-- **Everyone else gets a trial:** setlists and keys are kept in that browser only and deleted after
-  7 days without changes. Until Firebase is set up, everything is a trial. A leader who signs in
-  can turn their own trial into a team setlist with **Save for the team** in Admin.
+| Visitor | How | Sees |
+|---|---|---|
+| **Worship leader** | Signs in with Google (account on the private leader list) | Everything, and edits for the team |
+| **Team member** | Enters the **team passcode** once per phone | All setlists, keys, sheet music and the archive. Their own changes are a trial: kept in that browser, deleted after 7 days |
+| **Anyone else with a setlist's link** | Nothing | Song titles and a **Listen on YouTube** button that plays the original recordings in order. This ends at midnight after the setlist's date (Korean time) |
+| **Anyone else** | Nothing | A short welcome page |
+
+The database enforces this, not just the pages. Leaders set and change the passcode in **Admin → Team access**;
+changing it locks every phone until the new one is entered.
+
+Phones remember the passcode per browser, so someone who uses both KakaoTalk's built-in browser and Safari
+enters it once in each. Leaders can't sign in with Google inside KakaoTalk; they need Chrome or Safari.
+
+**Report a problem** works for everyone without an account. Leaders read reports in Admin, where one click
+turns one into a GitHub issue.
+
+## KakaoTalk
+
+- **Paste a KakaoTalk setlist** (Admin → Add songs) reads the team's usual message: date and title, then
+  `1. Title [key](*key)`, the YouTube link and the sheet music link. Short links are followed to find the videos.
+- **Copy for KakaoTalk** writes the same format back, with the app link on top. `youtu.be` links are short
+  enough that YouTube links don't need TinyURL.
+- The bracketed key is the key to play in. The starred key is kept and shown in Admin, but doesn't change anything.
+- A song without a YouTube video (for example a recording on Google Drive) keeps its links, and is skipped by **Play all**.
+
+The message itself contains the sheet music links. To share without them, use **Copy link**.
 
 ## Setup
 
@@ -65,7 +83,7 @@ If search or playback starts failing, YouTube has probably changed something: ru
 The free Spark plan is enough.
 
 1. [Firebase console](https://console.firebase.google.com): add a project.
-2. **Authentication**: enable **Google**. Under **Settings → Authorized domains**, add the domain you
+2. **Authentication → Sign-in method**: enable **Google** (leaders) and **Anonymous** (the team passcode). Under **Settings → Authorized domains**, add the domain you
    open the app from (`localhost` is already there).
 3. **Firestore Database**: create it, then under **Rules** paste [firestore.rules](firestore.rules) and publish.
    Paste it again whenever that file changes.
@@ -73,6 +91,7 @@ The free Spark plan is enough.
 5. **Add the leaders:** Firestore → **Data** → **Start collection**, name it `leaders`. For each leader add a
    document whose **Document ID is their Gmail address in lowercase**, with any field (for example
    `name`). Remove the document to remove the leader. Only you can see or change this list.
+6. Sign in on the Admin page and set the passcode under **Team access**.
 
 **Is it safe that `config.js` is public?** Yes. Every website that uses Firebase sends this to the browser; it
 names the project and gives no access. The rules decide who may change things. Email addresses and
@@ -85,36 +104,48 @@ addresses in [Google Cloud → Credentials](https://console.cloud.google.com/api
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8787` | Port to listen on |
-| `ACCESS_KEY` | (none) | Server passcode. Links then need `?key=…`; **Share** adds it for you |
+| `ACCESS_KEY` | (none) | Keeps strangers off the server. Enter the same value in Admin → Team access → Server key |
 | `MAX_JOBS` | `2` | How many downloads/analyses run at once |
+| `AUTO_UPDATE` | off | `1` = check for a new yt-dlp every day |
+| `CACHE_MAX_MB` | `2000` | Space for saved recordings; the least recently played go first |
 
 ## Putting it online
 
-The app has two halves:
+**Pages** (`public/`), **setlists** (Firebase) and the **server** (`npm start`: transposing, key detection, search) are
+separate. If the server is down, setlists, saved keys and sheet music still work, and songs play in their original key.
 
-| Half | What it needs | Where |
-|---|---|---|
-| **Pages** (the `public/` folder) | Any ordinary web host | A DreamHost subdomain, GitHub Pages, Firebase Hosting |
-| **Server** (`npm start`: search, transposing, detection) | A computer that stays on, with an `https://` address | Your PC or a small computer at home |
+### Recommended: everything on the DreamHost VPS
 
-Without the server, the pages still show setlists, saved keys, BPM and sheet music, and play songs in
-their original key.
+1. On the VPS: get the code, then `npm run setup` and **`npm run check-youtube`**. YouTube blocks many data-centre
+   computers, so this decides whether the plan works. Repeat it over a few days.
+2. Create `.env` with one line, `ACCESS_KEY=` and a long random value.
+3. `pm2 start ecosystem.config.cjs`, `pm2 save`, then `pm2 startup` and follow what it prints, so it returns after a restart.
+   If that needs rights you don't have, add `@reboot pm2 resurrect` to the user's crontab.
+4. Point a subdomain with an https certificate at port 8787 (the VPS's proxy or Nginx).
+5. Add the subdomain in Firebase → Authentication → Settings → Authorized domains, and enter the server key in
+   Admin → Team access.
 
-**Beta on a DreamHost subdomain:**
+It then looks after itself: PM2 restarts it, yt-dlp updates daily (checked against the official checksums), and
+old recordings are cleared.
 
-1. In the DreamHost panel add the subdomain, with its free https certificate.
-2. Give your PC's server a fixed https address (next section), and set `ACCESS_KEY`.
-3. Put that address in `API_BASE` in [public/js/config.js](public/js/config.js).
-4. Upload the **contents** of `public/` to the subdomain's folder (SFTP, or DreamHost's file manager).
-5. In Firebase → Authentication → Settings → Authorized domains, add the subdomain.
+### If YouTube blocks the VPS
 
-DreamHost documents Node.js for its [VPS and dedicated plans](https://help.dreamhost.com/hc/en-us/articles/217185397-Node-js-overview), not shared
-hosting, so the server half stays at home. **GitHub Pages** can host the pages too, but this repository is
-private, and on GitHub's free plan Pages is for public repositories.
+Keep the pages there and run only the server on a small computer on a home or church connection, with a fixed
+https address from [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). Enter that address in **Admin → Team
+access**. Any leader can do this, and nothing has to be uploaded again.
 
-**Moving to your own domain later** is simple, because the setlists live in Firebase, not on the web host:
-upload the same folder to the new place, add the new domain in Firebase (step 5), and redirect the old
-subdomain so links already shared keep working. Only trial setlists stay behind, in each browser.
+### Not depending on one person
+
+- Leaders manage setlists, the passcode and the server address in Admin.
+- Add a second owner in Firebase (Project settings → Users and permissions), who can add or remove leaders.
+- Give someone else access to the VPS.
+
+### Moving to another address later
+
+The setlists live in Firebase, so upload the same code to the new place, repeat steps 4 and 5, and redirect the
+old address so shared links keep working. Members enter the passcode once more.
+
+GitHub Pages can host the pages only, and on GitHub's free plan needs a public repository. With a VPS there is no need for it.
 
 Set `BETA` to `false` in `config.js` to remove the Beta badge.
 

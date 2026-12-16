@@ -143,6 +143,36 @@ async function ytdlp(req, cliArgs, parseCli) {
 }
 worker.start();
 
+// ---------- looking after itself ----------
+// YouTube changes often, and an outdated yt-dlp stops working. With AUTO_UPDATE=1 (set in
+// ecosystem.config.cjs) the server checks once a day and installs the official release.
+if (process.env.AUTO_UPDATE === '1') {
+  const check = async () => {
+    try {
+      await run(process.execPath, [path.join(ROOT, 'scripts', 'setup.mjs'), '--ytdlp-only', '--if-newer']);
+      worker.failures = 0;
+      worker.proc?.kill(); // the next request starts the new version
+    } catch (e) { console.error('yt-dlp update failed (will try again tomorrow):', e.message); }
+  };
+  setTimeout(check, 60 * 1000).unref();
+  setInterval(check, 24 * 3600 * 1000).unref();
+}
+
+// Saved recordings: keep the most recently played ones, up to CACHE_MAX_MB (default 2000).
+const CACHE_MAX = (Number(process.env.CACHE_MAX_MB) || 2000) * 1e6;
+async function pruneCache() {
+  const files = [];
+  for (const n of await fsp.readdir(SRC_DIR)) {
+    if (!/\.(m4a|webm|opus|mp3|ogg|aac|mp4)$/.test(n)) continue;
+    const s = await fsp.stat(path.join(SRC_DIR, n)); files.push({ n, size: s.size, at: s.mtimeMs });
+  }
+  let total = files.reduce((t, f) => t + f.size, 0);
+  for (const f of files.sort((a, b) => a.at - b.at)) {
+    if (total <= CACHE_MAX) break;
+    try { await fsp.unlink(path.join(SRC_DIR, f.n)); srcJobs.delete(f.n.slice(0, 11)); total -= f.size; } catch {} // in use: next time
+  }
+}
+
 // ---------- direct audio stream (for real-time transposing in the browser) ----------
 // yt-dlp resolves the video's direct audio URL (~2 s); we proxy it with range support so the
 // browser can start playing at once and seek. The URL only works from this server's IP and
@@ -249,7 +279,7 @@ function getSource(id) {
     return { file, info: await readInfo(id) };
   })();
   srcJobs.set(id, job);
-  job.catch(() => srcJobs.delete(id)); // allow retry after failure
+  job.then(() => pruneCache().catch(() => {}), () => srcJobs.delete(id)); // allow retry after failure
   return job;
 }
 
@@ -299,6 +329,7 @@ function analyzeSong(id) {
 
 // ---------- transposition ----------
 const outJobs = new Map(); // key -> {status, error?, promise}
+const SHORTENERS = new Set(['tinyurl.com', 'bit.ly', 'is.gd', 'buly.kr', 'me2.do', 'han.gl']);
 const searchCache = new Map(); // lowercased query -> {at, body}
 const outName = (id, k) => `${id}_${k >= 0 ? 'p' : 'm'}${Math.abs(k)}.mp3`;
 
@@ -450,6 +481,21 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return sendJSON(res, 502, { error: e.message }); }
     }
 
+    // Where a short link leads (for pasted KakaoTalk setlists). Only these link shorteners are ever
+    // contacted, and only for their redirect, so this can't be used to reach other addresses.
+    if (p === '/api/expand') {
+      let u = url.searchParams.get('u') || '';
+      try {
+        for (let hop = 0; hop < 3 && SHORTENERS.has(new URL(u).hostname.replace(/^www\./, '')); hop++) {
+          const r = await fetch(u.replace(/^http:/, 'https:'), { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+          const to = r.headers.get('location');
+          if (!to) break;
+          u = new URL(to, u).href;
+        }
+        return sendJSON(res, 200, { url: new URL(u).href });
+      } catch { return sendJSON(res, 400, { error: 'Could not open that link' }); }
+    }
+
     // Detect the song's original key (downloads the audio once, ~1 s of analysis). Cached on disk.
     if (p === '/api/analyze') {
       const q = parseParams(url); if (q.error) return sendJSON(res, 400, q);
@@ -472,6 +518,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/stream') {
       const q = parseParams(url); if (q.error) return sendJSON(res, 400, q);
       const local = await findSource(q.id);
+      if (local) { const now = new Date(); fsp.utimes(local, now, now).catch(() => {}); } // recently played: keep
       if (local) return sendFile(req, res, local, { 'Cache-Control': 'private, max-age=86400' });
       if (!tools.ytdlp) return sendJSON(res, 503, { error: 'Server is missing yt-dlp' });
       // Meanwhile save a copy, so next time this song is served from disk instantly.

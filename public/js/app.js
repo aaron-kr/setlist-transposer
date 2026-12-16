@@ -4,10 +4,11 @@
 import { store } from './store.js';
 import { SyncPlayer, loadYouTubeApi } from './player.js';
 import { Practice } from './practice.js';
-import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtTime, safeUrl, esc, videoIdFrom } from './keys.js';
+import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtTime, safeUrl, esc, videoIdFrom, itemShift, itemKey } from './keys.js';
 import { apiGet, streamUrl, warm, analyze, setlistUrl } from './api.js';
 import { groupSetlists } from './setlists.js';
 import { setupReporting } from './report.js';
+import { setupGate } from './gate.js';
 
 const $ = s => document.querySelector(s);
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -39,9 +40,10 @@ const curPlaylist = () => state.source?.type === 'playlist' ? store.playlist(sta
 
 // ---------- playback ----------
 function playQueue(items, index, source = null) {
-  state.queue = items.map((i, idx) => ({ v: i.v, t: i.t, ch: i.ch, k: i.k, sheet: i.sheet, n: i.n, idx }));
+  // songs without a YouTube video are skipped
+  state.queue = items.map((i, idx) => ({ v: i.v, t: i.t, ch: i.ch, k: i.k, p: i.p, sheet: i.sheet, n: i.n, idx })).filter(i => i.v);
   state.source = source;
-  playAt(index);
+  playAt(Math.max(0, state.queue.findIndex(i => i.idx >= index)));
 }
 function playAt(i) {
   const it = state.queue[i]; if (!it) return;
@@ -49,7 +51,7 @@ function playAt(i) {
   state.qi = i;
   const song = store.song(it.v);
   state.cur = { ...it, t: it.t || song?.t || '' };
-  state.k = it.k ?? song?.k ?? 0;           // a setlist's key wins over the song's usual key
+  state.k = itemShift(it, song);            // a setlist's key wins over the song's usual key
   state.o = song?.o; state.m = !!song?.m; state.oAuto = !!song?.oa; state.conf = song?.oc;
   state.bpm = song?.bpm || 0;
   state.sheet = safeUrl(it.sheet) || safeUrl(song?.sheet);
@@ -94,6 +96,9 @@ async function analyseSong(v) {
     if (state.o == null && a.key) {
       Object.assign(state, { o: a.key.tonic, m: a.key.mode === 'minor', oAuto: true, conf: a.key.confidence });
       Object.assign(save, { o: state.o, m: state.m, oa: true, oc: state.conf });
+      // the setlist says which key to play in, and only now do we know how far that is
+      const it = state.queue[state.qi], k = itemShift(it, state);
+      if (it.k === undefined && it.p !== undefined && k !== state.k) { state.k = k; player.setKey(k); }
     }
     if (a.tempo) {
       // The detected tempo always wins, which also repairs numbers saved by v0.5's 2× button.
@@ -132,7 +137,7 @@ function persistKey() {
   saveTimer = setTimeout(async () => {
     try {
       if (pl && it && store.canEditPlaylist(pl)) {
-        const items = pl.items.map((x, i) => i === it.idx ? { ...x, k: state.k } : x);
+        const items = pl.items.map((x, i) => i === it.idx ? { ...x, k: state.k, p: undefined } : x);
         await store.savePlaylist({ ...pl, items });
         it.k = state.k;
         setSaveState(pl.trial ? '✓ Saved in this trial setlist' : '✓ Saved in this setlist', 'ok');
@@ -410,7 +415,7 @@ function onRoute() {
   }
   renderPanel();
 }
-window.addEventListener('hashchange', onRoute);
+window.addEventListener('hashchange', () => { if (store.access === 'team') onRoute(); });
 
 $('#searchForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -449,7 +454,7 @@ const trialBadge = pl => pl?.trial ? `<span class="trial-badge" title="Saved on 
 
 function songRow(item, i, { actions = '', idx = '', keyText = '' } = {}) {
   const song = store.song(item.v);
-  const k = item.k ?? song?.k ?? 0;
+  const k = itemShift(item, song);
   const badge = keyText || (song?.o != null || k ? keyLabel(song?.o, song?.m, k) : '');
   const isCur = state.cur?.v === item.v;
   return `<li class="row${isCur ? ' current' : ''}" data-i="${i}" tabindex="0">
@@ -473,7 +478,7 @@ function renderPanel() {
 function trialNote() {
   if (store.canEdit) return '';
   const why = store.authAvailable
-    ? (store.user ? 'Your account isn’t on the leader list, so' : 'You’re not signed in, so')
+    ? (store.user ? 'Your account isn’t on the leader list, so' : 'Only worship leaders save for the team, so')
     : 'Firebase isn’t set up yet, so';
   return `<p class="note">🧪 <b>Trial mode.</b> ${why} setlists and keys you make are kept on this device only and deleted after 7 days.${store.authAvailable && !store.user ? ' Worship leaders: <button class="linklike" data-act="signin" type="button">sign in</button> to save for the team.' : ''}</p>`;
 }
@@ -558,26 +563,27 @@ function renderSetlist(id) {
       <div class="pl-meta">${[fmtDate(p.date), p.leader && `Leader: ${p.leader}`].filter(Boolean).map(esc).join(' · ')}</div>
       ${p.notes ? `<p class="pl-notes">${esc(p.notes).replace(/\n/g, '<br>')}</p>` : ''}
       <div class="pl-tools">
-        <button class="btn primary" data-act="playall" type="button" ${p.items.length ? '' : 'disabled'}>▶ Play all</button>
+        <button class="btn primary" data-act="playall" type="button" ${p.items.some(i => i.v) ? '' : 'disabled'}>▶ Play all</button>
         <button class="btn" data-act="share" type="button">Share</button>
         ${editable ? `<a class="btn ghost" href="admin.html#${esc(p.id)}">✎ Edit setlist</a>` : ''}
       </div>
     </div>
     ${p.items.length ? `<ol class="setlist">${p.items.map((it, i) => {
       const song = store.song(it.v) || {};
-      const k = it.k ?? song.k ?? 0;
+      const k = itemShift(it, song), key = itemKey(it, song), link = !it.v && safeUrl(it.link);
       const sheet = safeUrl(it.sheet) || safeUrl(song.sheet);
-      const isCur = state.source?.id === id && state.qi === i;
+      const isCur = state.source?.id === id && state.queue[state.qi]?.idx === i;
       return `<li class="sl-row${isCur ? ' current' : ''}" data-i="${i}" tabindex="0">
         <span class="sl-num">${i + 1}</span>
-        ${thumb(it.v)}
+        ${it.v ? thumb(it.v) : '<div class="thumb no-video">No video</div>'}
         <div class="sl-main">
           <div class="row-title">${esc(it.t || song.t || it.v)}</div>
           <div class="sl-facts">
             <span class="fact"><span class="fact-lbl">Orig</span> ${esc(song.o != null ? keyName(song.o, song.m) : '–')}</span>
-            <span class="fact key"><span class="fact-lbl">Play</span> ${esc(song.o != null ? keyName(song.o + k, song.m) : (k ? fmtShift(k) : '–'))}</span>
+            <span class="fact key"><span class="fact-lbl">Play</span> ${esc(key || (k ? fmtShift(k) : '–'))}</span>
             ${k ? `<span class="fact"><span class="fact-lbl">Shift</span> ${fmtShift(k)}</span>` : ''}
             <span class="fact"><span class="fact-lbl">BPM</span> ${song.bpm ? Math.round(song.bpm) : '–'}</span>
+            ${link ? `<a class="fact sheet" href="${esc(link)}" target="_blank" rel="noopener noreferrer" data-act="sheet">🎧 Recording ↗</a>` : ''}
             ${sheet ? `<a class="fact sheet" href="${esc(sheet)}" target="_blank" rel="noopener noreferrer" data-act="sheet">📄 Sheet ↗</a>` : ''}
           </div>
           ${it.n ? `<div class="sl-note">📝 ${esc(it.n)}</div>` : ''}
@@ -590,10 +596,11 @@ function renderSetlist(id) {
     if (act === 'playall') return playQueue(p.items, 0, { type: 'playlist', id });
     if (act === 'share') return share(p);
     const row = e.target.closest('.sl-row');
+    if (row && !p.items[row.dataset.i].v) return toast('This song has no YouTube video to play');
     if (row) playQueue(p.items, Number(row.dataset.i), { type: 'playlist', id });
   };
   // fill in keys/tempos we don't know yet (server caches; leaders' results are saved)
-  for (const it of p.items) {
+  for (const it of p.items.filter(i => i.v)) {
     const song = store.song(it.v);
     if ((song?.o == null || !song?.bpm) && !localAnalysis.has(it.v)) analyze(it.v).then(a => {
       if (store.canEdit && (store.song(it.v)?.o == null || !store.song(it.v)?.bpm)) {
@@ -718,6 +725,5 @@ renderLoop();
 if (lsGet('st.audioOnly')) player.audioOnly = true;
 renderAudioOnly();
 if (PAGE === 'setlist') $('#videoPhText').innerHTML = 'Tap ▶ Play all, or any song in the setlist.';
-onRoute();
-checkServer();
-store.init().then(() => { renderAuth(); onRoute(); });
+setupGate({ setlistId: SETLIST_ID, signIn, onOpen: () => { onRoute(); checkServer(); } });
+store.init().then(() => { renderAuth(); if (store.access === 'team') onRoute(); });

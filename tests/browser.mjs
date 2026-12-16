@@ -13,6 +13,10 @@ const CHROME = process.env.CHROME_PATH || [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
 ].find(fs.existsSync);
+export const DB = 'http://127.0.0.1:8181/v1/projects/demo-setlist/databases/(default)/documents';
+export const PASSCODE = 'sing a new song';
+/** Local Firebase only: write as the project owner (bypasses the rules). */
+export const seed = (p, fields) => fetch(`${DB}/${p}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' }, body: JSON.stringify({ fields }) }).then(r => { if (!r.ok) throw new Error('seed ' + p + ' ' + r.status); });
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function launch({ width = 1360, height = 900, mobile = false, chromeArgs = [] } = {}) {
@@ -55,11 +59,18 @@ export async function launch({ width = 1360, height = 900, mobile = false, chrom
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
+  const waitFor = (expr, what = expr, ms) => until(() => evaluate(expr), what, ms);
   return {
+    /** Type the team passcode on the welcome screen. */
+    join: async (code = PASSCODE) => {
+      await waitFor(`!!document.querySelector('#joinCode')`, 'passcode box');
+      await evaluate(`(() => { document.querySelector('#joinCode').value = ${JSON.stringify(code)}; document.querySelector('#joinForm').requestSubmit(); })()`);
+      await waitFor(`!document.body.classList.contains('locked')`, 'team access');
+    },
     base, errors, evaluate, send,
     setDialog: fn => { onDialog = fn; },
     goto: async u => { await send('Page.navigate', { url: new URL(u, base).href }); await sleep(1500); },
-    waitFor: (expr, what = expr, ms) => until(() => evaluate(expr), what, ms),
+    waitFor,
     // a real mouse click, so the browser counts it as a user gesture
     click: async sel => {
       const p = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);

@@ -12,30 +12,73 @@ service cloud.firestore {
     }
     function isLeader() {
       return request.auth != null
-        && request.auth.token.email_verified == true
+        && request.auth.token.get('email_verified', false) == true
         && exists(/databases/$(database)/documents/leaders/$(myEmail()));
+    }
+    // The team: anyone whose phone has sent the current passcode. Changing the passcode
+    // (settings/team) locks out every phone until the new one is entered.
+    function teamCode() {
+      return get(/databases/$(database)/documents/settings/team).data.code;
+    }
+    function isMember() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.code == teamCode();
+    }
+    function isTeam() {
+      return isLeader() || isMember();
     }
 
     // You can only ask about yourself; nobody can list the leaders or change them from the app.
     match /leaders/{email} {
       allow get: if request.auth != null
-        && request.auth.token.email_verified == true
+        && request.auth.token.get('email_verified', false) == true
         && email == myEmail();
       allow list, write: if false;
     }
 
+    // One document per phone, holding the passcode it entered. Only the right passcode is accepted.
+    match /members/{uid} {
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code', 'at'])
+        && request.resource.data.code == teamCode();
+      allow read, delete: if false;
+    }
+
+    // settings/team: the passcode (leaders only). settings/server: where the audio server is.
+    match /settings/team {
+      allow read: if isLeader();
+      allow write: if isLeader() && request.resource.data.code is string
+        && request.resource.data.code.size() >= 8 && request.resource.data.code.size() <= 64;
+    }
+    match /settings/server {
+      allow read: if isTeam();
+      allow write: if isLeader();
+    }
+
+    // What people outside the team may see of a setlist: its name, date and YouTube videos, and only
+    // until midnight at the end of its date in Korea ("until"). No keys, notes or sheet music.
+    match /shared/{playlistId} {
+      allow get: if resource.data.until > request.time;
+      allow list: if false;
+      allow create, update: if isLeader()
+        && request.resource.data.keys().hasOnly(['t', 'date', 'items', 'until'])
+        && request.resource.data.until is timestamp;
+      allow delete: if isLeader();
+    }
+
     // Usual key, tempo and sheet-music link per YouTube video. Document ID = the 11-character video ID.
     match /songs/{videoId} {
-      allow read: if true;
+      allow read: if isTeam();
       allow create, update: if isLeader()
         && videoId.matches('^[A-Za-z0-9_-]{11}$')
         && request.resource.data.get('k', 0) is int;
       allow delete: if isLeader();
     }
 
-    // Setlists.
+    // Setlists, in full.
     match /playlists/{playlistId} {
-      allow read: if true;
+      allow read: if isTeam();
       allow create, update: if isLeader() && request.resource.data.items is list;
       allow delete: if isLeader();
     }

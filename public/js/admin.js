@@ -2,9 +2,10 @@
 // Leaders (signed in, on the leader list) edit the team's setlists in Firestore. Everyone else
 // can make trial setlists that live on this device for 7 days.
 import { store } from './store.js';
-import { KEYS, keyName, fmtShift, nearestShift, safeUrl, esc, videoIdFrom, fmtTime } from './keys.js';
+import { KEYS, keyName, fmtShift, nearestShift, safeUrl, esc, videoIdFrom, fmtTime, parseKey, itemShift, itemKey } from './keys.js';
 import { apiGet, analyze, setlistUrl } from './api.js';
-import { groupSetlists, nextSunday, archivable, ARCHIVE_AFTER_MONTHS } from './setlists.js';
+import { groupSetlists, nextSunday, archivable, ARCHIVE_AFTER_MONTHS, parseKakao, toKakao } from './setlists.js';
+import { setupGate } from './gate.js';
 import { setupReporting } from './report.js';
 import { ISSUES_URL } from './config.js';
 
@@ -77,6 +78,60 @@ function renderWho() {
       : '🧪 <b>Trial mode.</b> Sign in as a worship leader to edit the team’s setlists. Until then, setlists you make are kept on this device only for 7 days.';
 }
 
+// ---------- team access (leaders): passcode and server address ----------
+async function renderTeam() {
+  const box = $('#teamBox');
+  box.hidden = !store.canEdit;
+  if (box.hidden) { box.innerHTML = ''; return; }
+  let s; try { s = await store.getSettings(); } catch (e) { console.warn(e); return; }
+  box.innerHTML = `<details ${s.code ? '' : 'open'}><summary>Team access</summary>
+    ${s.code ? '' : '<p class="note"><b>Set a team passcode.</b> Until then only leaders can see the setlists.</p>'}
+    <form id="codeForm" class="field-form"><label class="field">Team passcode (8 or more characters)
+      <input id="teamCode" value="${esc(s.code)}" minlength="8" maxlength="64" required autocomplete="off" autocapitalize="none"></label>
+      <p class="muted small">Members enter it once on each phone. If you change it, everyone has to enter the new one.</p>
+      <button class="btn small" type="submit">Save passcode</button></form>
+    <form id="serverForm" class="field-form"><label class="field">Server address
+      <input id="serverUrl" type="url" value="${esc(s.url)}" placeholder="Empty = same address as this page"></label>
+      <label class="field">Server key <input id="serverKey" value="${esc(s.key)}" autocomplete="off" placeholder="The server’s ACCESS_KEY"></label>
+      <p class="muted small">The server does the transposing, key detection and search. If it moves, change the address here and nothing else.</p>
+      <button class="btn small" type="submit">Save server</button></form></details>`;
+}
+async function saveTeam(e) {
+  e.preventDefault();
+  try {
+    if (e.target.id === 'codeForm') { await store.saveTeamCode($('#teamCode').value); toast('Passcode saved'); }
+    else { await store.saveServer({ url: $('#serverUrl').value.trim(), key: $('#serverKey').value.trim() }); toast('Server saved'); }
+    renderTeam();
+  } catch (x) { toast(x.code === 'permission-denied' ? 'Not saved: the passcode needs 8 to 64 characters' : x.message); }
+}
+
+// ---------- KakaoTalk ----------
+/** Turn a pasted KakaoTalk setlist into songs. Short links are opened to find the YouTube videos. */
+async function importKakao(text) {
+  const p = parseKakao(text);
+  if (!p) return toast('I couldn’t find numbered songs in that text');
+  if (!current) { history.replaceState(null, '', '#new'); open('new'); }
+  if (!current.items.length) { if (p.t) current.t = p.t; if (p.date) current.date = p.date; }
+  toast(`Adding ${p.songs.length} songs…`);
+  const target = current;
+  const items = await Promise.all(p.songs.map(async s => {
+    const links = await Promise.all(s.links.filter(l => safeUrl(l)).map(async l => {
+      if (videoIdFrom(l)) return { l, v: videoIdFrom(l) };
+      try { return { l, v: videoIdFrom((await apiGet('/api/expand', { u: l })).url) }; } catch { return { l, v: null }; }
+    }));
+    const v = links.find(x => x.v)?.v, rest = links.filter(x => !x.v).map(x => x.l);
+    // YouTube first, sheet music last. Without a YouTube link, the first of two is a recording.
+    const link = !v && rest.length > 1 ? rest[0] : undefined, sheet = rest.length > (link ? 1 : 0) ? rest.at(-1) : undefined;
+    const key = parseKey(s.key);
+    return { ...(v ? { v } : {}), t: s.t, ...(key != null ? { p: key } : {}), ...(s.star ? { star: s.star } : {}), ...(link ? { link } : {}), ...(sheet ? { sheet } : {}) };
+  }));
+  if (current !== target) return toast('Another setlist was opened, so nothing was added');
+  current.items.push(...items);
+  changed(); renderEditorKeepScroll();
+  const none = items.filter(i => !i.v).length;
+  toast(`Added ${items.length} songs${none ? `. ${none} without a YouTube video` : ''}`);
+}
+
 // ---------- editor ----------
 function open(id) {
   flush();
@@ -115,7 +170,7 @@ function renderEditor() {
 
     ${editable ? `
     <section class="ed-add">
-      <h3>Add songs</h3>
+      <h3>Add songs <button class="btn small ghost" id="kakaoBtn" type="button">Paste a KakaoTalk setlist</button></h3>
       <form id="addForm" class="search wide" role="search">
         <input id="addQ" type="search" placeholder="Search YouTube, or paste YouTube links / a playlist link" autocomplete="off">
         <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
@@ -129,7 +184,8 @@ function renderEditor() {
 function toolsHtml(editable) {
   const p = current;
   return `${p.id ? `<a class="btn" href="${esc(setlistUrl(p.id))}">▶ Open setlist page</a>
-    <button class="btn" data-tool="copy" type="button">Copy link</button>` : ''}
+    <button class="btn" data-tool="copy" type="button">Copy link</button>
+    <button class="btn" data-tool="kakao" type="button" title="The whole setlist as a message, with keys and links">Copy for KakaoTalk</button>` : ''}
     ${p.trial && store.canEdit ? '<button class="btn primary" data-tool="promote" type="button">Save for the team</button>' : ''}
     <span id="saveState" class="save-state">${p.trial ? 'Trial: this device only' : p.archived ? 'Archived' : ''}</span>
     <span class="spacer"></span>
@@ -141,6 +197,10 @@ async function useTool(tool) {
   if (tool === 'copy') {
     try { await navigator.clipboard.writeText(setlistUrl(current.id)); toast(current.trial ? 'Copied (trial: works on this device only)' : 'Link copied'); }
     catch { prompt('Copy this link:', setlistUrl(current.id)); }
+  } else if (tool === 'kakao') {
+    const msg = toKakao(current, it => itemKey(it, songOf(it)), current.trial ? '' : setlistUrl(current.id));
+    try { await navigator.clipboard.writeText(msg); toast(`Copied (${msg.length} characters). Paste it into KakaoTalk`); }
+    catch { prompt('Copy this message:', msg); }
   } else if (tool === 'promote') {
     await flush();
     try { const s = await store.promoteTrial(current.id); dirty = false; location.hash = s.id; toast('Saved for the team'); }
@@ -158,29 +218,35 @@ async function useTool(tool) {
   }
 }
 
+/** The song's saved details, filled up with what was just detected. */
+function songOf(it) {
+  const s = (it.v && store.song(it.v)) || {}, a = it.v && analysisCache.get(it.v);
+  return { ...s, o: s.o ?? a?.key?.tonic, m: s.o != null ? !!s.m : a?.key?.mode === 'minor', bpm: s.bpm || a?.tempo?.bpm };
+}
+
 function itemRow(it, i, editable) {
-  const song = store.song(it.v) || {};
-  const a = analysisCache.get(it.v);
-  const o = song.o ?? a?.key?.tonic, m = song.o != null ? !!song.m : a?.key?.mode === 'minor';
-  const bpm = song.bpm || a?.tempo?.bpm;
-  const k = it.k ?? song.k ?? 0;
+  const a = it.v && analysisCache.get(it.v), song = songOf(it), { o, m, bpm } = song;
+  const k = itemShift(it, song);
   const ro = editable ? '' : 'disabled';
   const keySel = o != null
     ? `<select data-f="key" ${ro} title="Key to play in">${KEYS.map((_, j) => `<option value="${j}" ${(((o + k) % 12) + 12) % 12 === j ? 'selected' : ''}>${keyName(j, m)}</option>`).join('')}</select>`
+    : it.k === undefined ? `<select data-f="key" ${ro} title="Key to play in"><option value="">–</option>${KEYS.map((n, j) => `<option value="${j}" ${it.p === j ? 'selected' : ''}>${n}</option>`).join('')}</select>`
     : `<select data-f="shift" ${ro} title="Shift in semitones (original key not detected yet)">${Array.from({ length: 13 }, (_, j) => j - 6).map(s => `<option value="${s}" ${s === k ? 'selected' : ''}>${fmtShift(s)}</option>`).join('')}</select>`;
   const sheetPh = safeUrl(song.sheet) ? 'Song’s usual sheet music link' : 'Sheet music link (Google Drive…)';
   return `<li class="ed-item" data-i="${i}" ${editable ? 'draggable="true"' : ''}>
     <span class="ed-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
     <span class="sl-num">${i + 1}</span>
-    <img class="ed-thumb" src="https://i.ytimg.com/vi/${esc(it.v)}/mqdefault.jpg" alt="" loading="lazy">
+    ${it.v ? `<img class="ed-thumb" src="https://i.ytimg.com/vi/${esc(it.v)}/mqdefault.jpg" alt="" loading="lazy">` : '<div class="ed-thumb no-video">No video</div>'}
     <div class="ed-main">
       <input data-f="t" value="${esc(it.t || song.t || '')}" placeholder="Title" ${ro}>
       <div class="ed-row">
-        <span class="fact"><span class="fact-lbl">Orig</span> ${o != null ? esc(keyName(o, m)) : a?.failed ? '? <span title="Could not detect the key. Set the shift by hand.">(not detected)</span>' : '<span class="spinner"></span>'}</span>
+        <span class="fact"><span class="fact-lbl">Orig</span> ${o != null ? esc(keyName(o, m)) : !it.v ? '–' : a?.failed ? '? <span title="Could not detect the key. Set the shift by hand.">(not detected)</span>' : '<span class="spinner"></span>'}</span>
         <label class="fact key"><span class="fact-lbl">Play in</span> ${keySel}</label>
-        <span class="fact"><span class="fact-lbl">Shift</span> <span class="f-shift">${fmtShift(k)}</span></span>
-        <span class="fact"><span class="fact-lbl">BPM</span> ${bpm ? Math.round(bpm) : (o == null ? '…' : '–')}</span>
+        <span class="fact"><span class="fact-lbl">Shift</span> <span class="f-shift">${o == null && it.k === undefined ? '–' : fmtShift(k)}</span></span>
+        ${it.star ? `<span class="fact" title="The key marked with * in the KakaoTalk message">*${esc(it.star)}</span>` : ''}
+        <span class="fact"><span class="fact-lbl">BPM</span> ${bpm ? Math.round(bpm) : (o == null && it.v && !a?.failed ? '…' : '–')}</span>
       </div>
+      ${it.v ? '' : `<div class="ed-row"><input data-f="yt" class="ed-sheet" placeholder="Paste a YouTube link to play this song in the app" ${ro} inputmode="url">${safeUrl(it.link) ? `<a class="btn small" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">🎧 Recording ↗</a>` : ''}</div>`}
       <div class="ed-row">
         <input data-f="sheet" class="ed-sheet" value="${esc(it.sheet || '')}" placeholder="${esc(sheetPh)}" ${ro} inputmode="url">
         <input data-f="n" class="ed-note" value="${esc(it.n || '')}" placeholder="Note (e.g. skip verse 2)" maxlength="300" ${ro}>
@@ -197,7 +263,7 @@ function itemRow(it, i, editable) {
 // detected keys/tempos for songs not yet in the library
 const analysisCache = new Map();
 function analyseItems() {
-  for (const it of current?.items || []) {
+  for (const it of (current?.items || []).filter(i => i.v)) {
     const s = store.song(it.v);
     if (s?.o != null && s?.bpm) continue;
     if (analysisCache.has(it.v)) { saveDetected(it, analysisCache.get(it.v)); continue; } // found before signing in
@@ -246,22 +312,27 @@ function bindEditor(editable) {
     const li = e.target.closest('.ed-item'); if (!li) return;
     const it = current.items[li.dataset.i], f = e.target.dataset.f;
     if (f === 't' || f === 'n') it[f] = e.target.value;
+    if (f === 'yt') {
+      const v = videoIdFrom(e.target.value);
+      if (!v) return;
+      it.v = v; e.target.blur(); changed(); renderEditorKeepScroll(); return;
+    }
     if (f === 'sheet') {
       const v = e.target.value.trim();
       e.target.classList.toggle('bad', !!v && !safeUrl(v));
       if (v && !safeUrl(v)) return;
       it.sheet = v ? safeUrl(v) : undefined;
       const song = store.song(it.v);
-      if (it.sheet && store.canEdit && !safeUrl(song?.sheet)) store.saveSong(it.v, { sheet: it.sheet, t: song?.t || it.t }).catch(() => {}); // becomes the song's usual link
+      if (it.sheet && it.v && store.canEdit && !safeUrl(song?.sheet)) store.saveSong(it.v, { sheet: it.sheet, t: song?.t || it.t }).catch(() => {}); // becomes the song's usual link
     }
     changed();
   });
   items.addEventListener('change', e => {
     const li = e.target.closest('.ed-item'); if (!li) return;
     const it = current.items[li.dataset.i], f = e.target.dataset.f;
-    const song = store.song(it.v) || {}, a = analysisCache.get(it.v);
-    const o = song.o ?? a?.key?.tonic;
-    if (f === 'key' && o != null) it.k = nearestShift(o, Number(e.target.value));
+    const { o } = songOf(it);
+    if (f === 'key' && o != null) { it.k = nearestShift(o, Number(e.target.value)); delete it.p; }
+    else if (f === 'key') { if (e.target.value === '') delete it.p; else it.p = Number(e.target.value); changed(); return; }
     else if (f === 'shift') it.k = Number(e.target.value);
     else return;
     li.querySelector('.f-shift').textContent = fmtShift(it.k); // at once; saving happens in the background
@@ -305,6 +376,9 @@ function bindEditor(editable) {
     searchYouTube(q);
   });
   $('#addQ').addEventListener('input', e => typed(e.target.value));
+  // a whole setlist pasted into the search box is recognised too
+  $('#addQ').addEventListener('paste', e => { const t = e.clipboardData.getData('text'); if (parseKakao(t)?.songs.length > 1) { e.preventDefault(); importKakao(t); } });
+  $('#kakaoBtn').addEventListener('click', () => { $('#kakaoText').value = ''; $('#kakaoDialog').showModal(); });
   $('#results').addEventListener('click', e => {
     const b = e.target.closest('[data-add]'); if (!b) return;
     addSong(shown[b.dataset.add]);
@@ -343,7 +417,7 @@ function knownSongs(q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const all = new Map([...store.trialSongs, ...store.songs]);
-  for (const p of store.playlistList()) for (const i of p.items) if (!all.get(i.v)?.t) all.set(i.v, i);
+  for (const p of store.playlistList()) for (const i of p.items) if (i.v && !all.get(i.v)?.t) all.set(i.v, i);
   return [...all.values()].filter(s => s.t && words.every(w => s.t.toLowerCase().includes(w))).slice(0, 5).map(s => ({ v: s.v, t: s.t, ch: s.ch }));
 }
 function renderResults() {
@@ -371,7 +445,7 @@ function addSong(r) {
   changed(); renderEditorKeepScroll();
 }
 async function fillTitles() {
-  for (const it of current.items.filter(i => !i.t)) {
+  for (const it of current.items.filter(i => !i.t && i.v)) {
     try { const j = await apiGet('/api/info', { v: it.v }); it.t = j.title || ''; it.ch = j.channel; changed(); rerenderItems(); } catch {}
   }
 }
@@ -422,7 +496,7 @@ $('#authBtn').addEventListener('click', async () => {
   try { if (store.user) await store.signOut(); else await store.signIn(); }
   catch (e) { if (e.code !== 'auth/popup-closed-by-user') toast(e.message); }
 });
-window.addEventListener('hashchange', () => open(location.hash.slice(1) || null));
+window.addEventListener('hashchange', () => { if (store.access === 'team') open(location.hash.slice(1) || null); });
 $('#archiveBox').addEventListener('click', async e => {
   if (!e.target.closest('#archiveBtn')) return;
   const n = archivable([...store.playlists.values()]).length;
@@ -437,13 +511,13 @@ $('#reportsBox').addEventListener('click', async e => {
   catch (err) { toast(err.message); }
 });
 setupReporting({ toast });
-store.addEventListener('auth', () => { renderWho(); renderList(); loadReports(); if (current) renderEditorKeepScroll(); });
+$('#teamBox').addEventListener('submit', saveTeam);
+$('#kakaoDialog form').addEventListener('submit', e => { if (e.submitter?.value === 'add') importKakao($('#kakaoText').value); });
+async function signIn() { try { await store.signIn(); } catch (e) { if (e.code !== 'auth/popup-closed-by-user') toast(e.message); } }
+setupGate({ signIn, onOpen: () => { renderWho(); renderList(); open(location.hash.slice(1) || null); } });
+store.addEventListener('auth', () => { renderWho(); renderList(); loadReports(); renderTeam(); if (current) renderEditorKeepScroll(); });
 store.addEventListener('change', () => { renderList(); });
 store.addEventListener('error', e => toast(e.detail.message));
 
 renderWho();
-store.init().then(() => {
-  renderWho(); renderList();
-  const id = location.hash.slice(1);
-  if (id) open(id);
-});
+store.init().then(renderWho);

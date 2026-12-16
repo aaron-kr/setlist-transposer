@@ -7,6 +7,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin');
@@ -33,17 +34,35 @@ async function download(url, dest) {
   console.log(`${((await fsp.stat(dest)).size / 1e6).toFixed(1)} MB`);
 }
 
+/** Official yt-dlp release file, checked against the release's SHA-256 list, then swapped in. */
+let sums;
+async function downloadYtdlp(asset, dest) {
+  const base = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/';
+  sums ??= await (await fetch(base + 'SHA2-256SUMS')).text();
+  const want = sums.split('\n').map(l => l.trim().split(/\s+/)).find(([, n]) => n === asset)?.[0];
+  await download(base + asset, dest + '.new');
+  const got = createHash('sha256').update(await fsp.readFile(dest + '.new')).digest('hex');
+  if (!want || got !== want) { await fsp.rm(dest + '.new', { force: true }); throw new Error(`Checksum mismatch for ${asset}`); }
+  await fsp.rename(dest + '.new', dest);
+}
+
 await fsp.mkdir(BIN, { recursive: true });
 const exe = platform === 'win32' ? '.exe' : '';
 
 if (!YTDLP) { console.error(`Unsupported platform ${platform}. Install yt-dlp and ffmpeg yourself.`); process.exit(1); }
 const ytdlpPath = path.join(BIN, 'yt-dlp' + exe);
-await download(`https://github.com/yt-dlp/yt-dlp/releases/latest/download/${YTDLP}`, ytdlpPath);
+if (process.argv.includes('--if-newer') && fs.existsSync(ytdlpPath)) {
+  const latest = (await fetch('https://github.com/yt-dlp/yt-dlp/releases/latest', { redirect: 'manual' })).headers.get('location')?.split('/').pop();
+  const have = execFileSync(ytdlpPath, ['--version'], { encoding: 'utf8' }).trim();
+  if (!latest || latest === have) { console.log(`  yt-dlp ${have} is up to date`); process.exit(0); }
+}
+// The Python version first: the program's version number decides whether an update is still needed.
+// server.js keeps one copy of it running (scripts/ytdlp_worker.py) so each lookup skips yt-dlp's
+// 3-4 s start-up. Needs Python 3.10+ on PATH.
+await downloadYtdlp('yt-dlp', path.join(BIN, 'yt-dlp.pyz'));
+await downloadYtdlp(YTDLP, ytdlpPath);
 if (platform !== 'win32') fs.chmodSync(ytdlpPath, 0o755);
 console.log('  yt-dlp version:', execFileSync(ytdlpPath, ['--version'], { encoding: 'utf8' }).trim());
-// The same yt-dlp as a Python zip app: server.js keeps one copy running (scripts/ytdlp_worker.py)
-// so each lookup skips yt-dlp's 3-4 s start-up. Needs Python 3.10+ on PATH.
-await download('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp', path.join(BIN, 'yt-dlp.pyz'));
 
 if (!onlyYtdlp) {
   if (!FFMPEG) {

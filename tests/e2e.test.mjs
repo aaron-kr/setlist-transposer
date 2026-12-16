@@ -1,24 +1,26 @@
 // End-to-end test in real headless Chrome against real YouTube: npm run test:e2e
-// Needs internet and npm run setup. Screenshots go to the folder in argv[2] (default: temp).
+// Runs against a local copy of Firebase (firebase emulators:exec). Needs internet and npm run setup. Screenshots go to the folder in argv[2] (default: temp).
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { launch, sleep } from './browser.mjs';
+import { launch, sleep, seed, PASSCODE } from './browser.mjs';
 
 const OUT = process.argv[2] || os.tmpdir();
 let fails = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) fails++; };
 const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, '— ' + e.message.split('\n')[0]); } };
 // band.test points at this PC but, unlike localhost, counts as an ordinary http address (like a LAN IP)
-const b = await launch({ chromeArgs: ['--host-resolver-rules=MAP band.test 127.0.0.1'] });
+await seed('settings/team', { code: { stringValue: PASSCODE.replace(/ /g, '') } });
+const b = await launch({ chromeArgs: ['--host-resolver-rules=MAP band.test 127.0.0.1', '--disable-features=BackForwardCache'] });
 const text = sel => b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() ?? null`);
 const ytFrame = `!!document.querySelector('.yt iframe, iframe.yt, iframe#yt')`;
 
 try {
   await step('home', async () => {
-    await b.goto('./');
-    check('home says trial mode when not signed in', (await text('#panel')).includes('Trial mode'));
+    await b.goto('./?emulator=1');
+    await b.join();
+    check('home says trial mode for a team member', (await text('#panel')).includes('Trial mode'));
     await b.shot(path.join(OUT, 'e2e-1-home.png'));
   });
 
@@ -140,7 +142,8 @@ try {
     });
     await new Promise(r => site.listen(0, '127.0.0.1', r));
     try {
-      await b.goto(`http://localhost:${site.address().port}/#/search/goodness%20of%20god`);
+      await b.goto(`http://localhost:${site.address().port}/?emulator=1#/search/goodness%20of%20god`);
+      await b.join();
       await b.waitFor(`document.querySelectorAll('.row').length > 5`, 'results', 45000);
       await b.click('.row'); await sleep(3000); await b.click('#kUp');
       await b.waitFor(`document.querySelector('#chip').textContent.includes('real time')`, 'transposed audio', 45000);
@@ -150,7 +153,8 @@ try {
   });
 
   await step('plain http address (phone on Wi-Fi)', async () => {
-    await b.goto(b.base.replace('localhost', 'band.test') + '#/search/' + encodeURIComponent('goodness of god'));
+    await b.goto(b.base.replace('localhost', 'band.test') + '?emulator=1#/search/' + encodeURIComponent('goodness of god'));
+    await b.join();
     await b.waitFor(`document.querySelectorAll('.row').length > 5`, 'results', 45000);
     await b.click('.row');
     await b.waitFor(`YT.get(document.querySelector('.video-wrap iframe').id).getPlayerState() === 1`, 'video playing');
@@ -159,6 +163,9 @@ try {
     check('http: plays the original, explains why it cannot transpose', await b.evaluate(`!YT.get(document.querySelector('.video-wrap iframe').id).isMuted()`));
   });
   check('no uncaught JavaScript errors', b.errors.length === 0, b.errors.slice(0, 3).join(' || '));
-} finally { await b.close(); }
+} finally {
+  await b.close();
+  await fetch('http://127.0.0.1:8181/shutdown', { method: 'POST' }).catch(() => {});
+}
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

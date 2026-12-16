@@ -28,12 +28,22 @@
       <ul id="setlists" class="admin-setlists"></ul>
       <div id="archiveBox"></div>
       <div id="reportsBox" hidden></div>
+      <div id="teamBox" hidden></div>
     </aside>
 
     <main id="editor" class="admin-editor">
       <p class="empty">Choose a setlist, or make a new one.</p>
     </main>
   </div>
+
+  <dialog id="kakaoDialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Paste a KakaoTalk setlist</h2>
+      <p class="muted small">The date, titles, [keys], YouTube links and sheet music links are filled in for you.</p>
+      <label class="field">Message <textarea id="kakaoText" rows="10" placeholder="12/20 Advent 4&#10;&#10;1. Noel [A]&#10;https://…"></textarea></label>
+      <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button><button class="btn primary" value="add">Add songs</button></div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/admin.js"></script>
