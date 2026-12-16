@@ -18,7 +18,7 @@ export function keyLabel(o, m, k) {
 /** The key you'll hear: "A" (or the shift if the original isn't known) */
 export function playKey(o, m, k) { return o != null ? keyName(o + k, m) : k ? fmtShift(k) : ''; }
 
-// Guitar: open-chord shapes that land on the target key with a capo (capo ≤ 7, lowest first).
+// Guitar: open-chord shapes that sound in the target key with a capo (capo ≤ 7, lowest first).
 export function capoHints(tonic, minor) {
   const shapes = minor ? [9, 4, 2] : [0, 9, 7, 4, 2]; // Am Em Dm | C A G E D
   return shapes
@@ -26,8 +26,7 @@ export function capoHints(tonic, minor) {
     .filter(x => x.capo <= 7)
     .sort((a, b) => a.capo - b.capo)
     .slice(0, 3)
-    .map(x => x.capo ? `<b>Capo ${x.capo}</b>, ${x.shape} shapes` : `<b>No capo</b>, ${x.shape} shapes`)
-    .join(' &nbsp;·&nbsp; ');
+    .map(x => `${x.capo ? `Capo ${x.capo}` : 'No capo'}: ${x.shape} shapes`);
 }
 
 export const fmtBpm = b => b ? `${Math.round(b)} BPM` : '';

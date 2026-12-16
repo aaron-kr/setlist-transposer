@@ -4,8 +4,10 @@
 import { store } from './store.js';
 import { SyncPlayer, loadYouTubeApi } from './player.js';
 import { Practice } from './practice.js';
-import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtBpm, fmtTime, safeUrl, esc, videoIdFrom } from './keys.js';
+import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtTime, safeUrl, esc, videoIdFrom } from './keys.js';
 import { apiGet, streamUrl, warm, analyze, setlistUrl } from './api.js';
+import { groupSetlists } from './setlists.js';
+import { setupReporting } from './report.js';
 
 const $ = s => document.querySelector(s);
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -19,7 +21,7 @@ document.body.dataset.page = PAGE;
 const state = {
   queue: [], qi: -1, source: null,        // source: { type: 'playlist', id } | null; queue items carry .idx
   cur: null, k: 0, o: undefined, m: false, oAuto: false, conf: undefined, detect: 'idle',
-  bpm: 0, bpmAuto: false, beats: [], sheet: null, note: '',
+  bpm: 0, sheet: null, note: '',
   loop: ['off', 'all', 'one'].includes(lsGet('st.loop')) ? lsGet('st.loop') : 'off',
   search: { q: '', items: [], loading: false, error: null },
   route: { name: 'home' },
@@ -49,7 +51,7 @@ function playAt(i) {
   state.cur = { ...it, t: it.t || song?.t || '' };
   state.k = it.k ?? song?.k ?? 0;           // a setlist's key wins over the song's usual key
   state.o = song?.o; state.m = !!song?.m; state.oAuto = !!song?.oa; state.conf = song?.oc;
-  state.bpm = song?.bpm || 0; state.bpmAuto = false; state.beats = [];
+  state.bpm = song?.bpm || 0;
   state.sheet = safeUrl(it.sheet) || safeUrl(song?.sheet);
   state.note = it.n || '';
   state.detect = 'idle';
@@ -94,9 +96,9 @@ async function analyseSong(v) {
       Object.assign(save, { o: state.o, m: state.m, oa: true, oc: state.conf });
     }
     if (a.tempo) {
-      if (!state.bpm) { state.bpm = a.tempo.bpm; state.bpmAuto = true; if (store.canEdit) save.bpm = state.bpm; }
-      state.beats = beatsFor(a.beats || [], a.tempo.bpm, state.bpm);
-      practice.setRhythm(state.beats, state.bpm);
+      // The detected tempo always wins, which also repairs numbers saved by v0.5's 2× button.
+      if (state.bpm !== a.tempo.bpm) { state.bpm = a.tempo.bpm; save.bpm = state.bpm; }
+      practice.setRhythm(a.beats || [], state.bpm);
     }
     state.detect = 'idle';
     renderKey(); renderPanelSoon();
@@ -107,14 +109,6 @@ async function analyseSong(v) {
     state.detect = 'fail'; state.detectErr = e.message;
     renderKey();
   }
-}
-/** Beat times for a corrected tempo: every other beat at ½×, midpoints added at 2×. */
-function beatsFor(beats, detected, bpm) {
-  if (!beats.length || !bpm || !detected) return beats;
-  const r = bpm / detected;
-  if (r < 0.75) return beats.filter((_, i) => i % 2 === 0);
-  if (r > 1.5) return beats.flatMap((b, i) => i + 1 < beats.length ? [b, (b + beats[i + 1]) / 2] : [b]);
-  return beats;
 }
 
 // ---------- key ----------
@@ -189,24 +183,6 @@ origSel.addEventListener('change', () => {
   persistSong({ o: state.o, m: state.m, oa: false, oc: undefined }, '✓ Original key saved');
 });
 
-// Tempo correction (half/double is the usual detection mistake)
-function setBpm(bpm) {
-  if (!state.cur || !bpm) return;
-  state.bpm = Math.round(bpm * 10) / 10; state.bpmAuto = false;
-  analyze(state.cur.v).then(a => {
-    state.beats = beatsFor(a.beats || [], a.tempo?.bpm, state.bpm);
-    practice.setRhythm(state.beats, state.bpm);
-  }).catch(() => practice.setRhythm([], state.bpm));
-  renderKey();
-  persistSong({ bpm: state.bpm }, '✓ Tempo saved');
-}
-$('#bpmHalf').addEventListener('click', () => setBpm(state.bpm / 2));
-$('#bpmDouble').addEventListener('click', () => setBpm(state.bpm * 2));
-$('#bpmVal').addEventListener('dblclick', () => {
-  const v = Number(prompt('Tempo (BPM)', Math.round(state.bpm) || ''));
-  if (v >= 30 && v <= 260) setBpm(v);
-});
-
 // ---------- now playing ----------
 function renderNow() {
   const c = state.cur;
@@ -239,11 +215,9 @@ function renderKey() {
   }
   $('#shiftVal').textContent = fmtShift(k);
   $('#bpmVal').textContent = state.bpm ? `${Math.round(state.bpm)}` : (state.detect === 'busy' ? '…' : '?');
-  $('#bpmVal').title = state.bpm ? `${state.bpm} BPM${state.bpmAuto ? ' (detected)' : ''}. Double-click to type it` : '';
-  $('#bpmHalf').hidden = $('#bpmDouble').hidden = !state.bpm;
   const capo = $('#capo');
   capo.hidden = !known;
-  if (known) capo.innerHTML = `🎸 Guitar in ${keyName(o + k, m)}: ${capoHints(o + k, m)}`;
+  if (known) capo.innerHTML = `<span class="capo-lbl">🎸 Guitar capo</span>${capoHints(o + k, m).map(h => `<span class="capo-pill">${esc(h)}</span>`).join('')}`;
   renderMedia();
 }
 function renderSheet() {
@@ -419,6 +393,7 @@ function parseRoute() {
   const [name, ...rest] = h.split('/');
   const arg = decodeURIComponent(rest.join('/'));
   if (name === 'search' && arg) return { name: 'search', q: arg };
+  if (name === 'archive') return { name: 'archive' };
   if (name === 'p' && arg) { location.replace(setlistUrl(arg)); return { name: 'home' }; } // old links
   return { name: 'home' };
 }
@@ -491,29 +466,54 @@ function renderPanel() {
   const r = state.route;
   if (r.name === 'search') return renderSearch();
   if (r.name === 'setlist') return renderSetlist(r.id);
+  if (r.name === 'archive') return renderArchive();
   renderHome();
 }
 
 function trialNote() {
   if (store.canEdit) return '';
   const why = store.authAvailable
-    ? (store.user ? `${esc(store.user.email)} isn’t on the leader list, so` : 'You’re not signed in, so')
+    ? (store.user ? 'Your account isn’t on the leader list, so' : 'You’re not signed in, so')
     : 'Firebase isn’t set up yet, so';
   return `<p class="note">🧪 <b>Trial mode.</b> ${why} setlists and keys you make are kept on this device only and deleted after 7 days.${store.authAvailable && !store.user ? ' Worship leaders: <button class="linklike" data-act="signin" type="button">sign in</button> to save for the team.' : ''}</p>`;
 }
 
+const songCount = p => `${p.items.length} song${p.items.length === 1 ? '' : 's'}`;
+const facts = p => [fmtDate(p.date), p.leader, songCount(p)].filter(Boolean).map(esc).join(' · ');
+const setlistCard = (p, isNext) => `
+  <a class="pl-card${isNext ? ' next' : ''}" href="${esc(setlistUrl(p.id))}">
+    <span class="pl-icon">${isNext
+      ? '<svg class="ic" viewBox="0 0 24 24"><path class="fill" d="M7 4l13 8-13 8z"/></svg>'
+      : '<svg class="ic" viewBox="0 0 24 24"><path d="M3 6h13M3 12h13M3 18h8"/><path class="fill" d="M17 14v7l5-3.5z"/></svg>'}</span>
+    <span>${isNext ? '<div class="next-lbl">Next up</div>' : ''}<div class="t1">${esc(p.t)} ${trialBadge(p)}</div><div class="t2">${facts(p)}</div></span>
+  </a>`;
+const pastRow = p => `<a class="pl-past" href="${esc(setlistUrl(p.id))}"><span class="t1">${esc(p.t)} ${trialBadge(p)}</span><span class="t2">${facts(p)}</span></a>`;
+
+/** Past setlists that were put away, newest first, by year. */
+function renderArchive() {
+  const years = new Map();
+  for (const p of groupSetlists(store.playlistList()).archived) {
+    const y = p.date?.slice(0, 4) || 'No date';
+    years.set(y, [...(years.get(y) || []), p]);
+  }
+  panel.innerHTML = `<a class="back" href="#/">← Home</a><h2>Archive</h2>
+    ${[...years].map(([y, list]) => `<h3 class="year">${esc(y)}</h3>${list.map(pastRow).join('')}`).join('') || '<p class="empty">Nothing archived yet. Leaders can archive older setlists in Admin.</p>'}`;
+  panel.onclick = null;
+}
+
 function renderHome() {
-  const pls = store.playlistList();
+  const pls = groupSetlists(store.playlistList());
+  const recent = pls.past.slice(0, 4), earlier = pls.past.slice(4);
   const songs = [...store.songs.values(), ...[...store.trialSongs.values()].filter(s => !store.songs.has(s.v))]
     .sort((a, b) => ts(b.updatedAt || b.expires) - ts(a.updatedAt || a.expires)).slice(0, 50);
   panel.innerHTML = `
     ${trialNote()}
     <h2>Setlists <a class="btn small primary" href="admin.html#new">+ New</a></h2>
-    ${pls.length ? `<div class="pl-cards">${pls.map(p => `
-      <a class="pl-card" href="${esc(setlistUrl(p.id))}">
-        <span class="pl-icon"><svg class="ic" viewBox="0 0 24 24"><path d="M3 6h13M3 12h13M3 18h8"/><path class="fill" d="M17 14v7l5-3.5z"/></svg></span>
-        <span><div class="t1">${esc(p.t)} ${trialBadge(p)}</div><div class="t2">${[fmtDate(p.date), p.leader, `${p.items.length} song${p.items.length === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ')}</div></span>
-      </a>`).join('')}</div>` : '<p class="empty">No setlists yet. Make one in Admin, or search for a song and tap “+ Setlist”.</p>'}
+    ${pls.active.length ? `<div class="pl-cards">${pls.active.map(p => setlistCard(p, p === pls.next)).join('')}</div>`
+      : `<p class="empty">${pls.past.length ? 'Nothing coming up yet.' : 'No setlists yet.'} Make one in Admin, or search for a song and tap “+ Setlist”.</p>`}
+    ${recent.length ? `<h3 class="year">Past weeks</h3>${recent.map(pastRow).join('')}` : ''}
+    ${earlier.length ? `<details class="earlier"><summary>Earlier (${earlier.length})</summary>${earlier.map(pastRow).join('')}</details>` : ''}
+    ${pls.archived.length ? `<a class="back" href="#/archive">Archive (${pls.archived.length}) →</a>` : ''}
     <h2>Saved keys</h2>
     ${songs.length ? `<ul class="list">${songs.map((s, i) => songRow({ v: s.v, t: s.t, ch: s.ch }, i)).join('')}</ul>` : '<p class="empty">Keys you set are remembered here.</p>'}`;
   panel.onclick = e => {
@@ -684,7 +684,7 @@ authBtn.addEventListener('click', async () => {
 });
 store.addEventListener('auth', () => {
   renderAuth(); renderPanel();
-  if (store.user && !store.isLeader) toast(`${store.user.email} isn’t on the leader list (trial only)`);
+  if (store.user && !store.isLeader) toast('This account isn’t on the leader list (trial only)');
 });
 store.addEventListener('change', () => { renderPanelSoon(); if (state.cur) renderPractice(); });
 store.addEventListener('error', e => toast(e.detail.message));
@@ -712,6 +712,7 @@ async function checkServer() {
 }
 
 // ---------- start ----------
+setupReporting({ toast, song: () => state.cur ? `${state.cur.t} (${state.cur.v}), key ${playKey(state.o, state.m, state.k) || 'original'}` : '' });
 loadYouTubeApi().catch(() => {});
 renderLoop();
 if (lsGet('st.audioOnly')) player.audioOnly = true;

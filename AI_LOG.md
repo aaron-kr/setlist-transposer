@@ -308,3 +308,48 @@ Raspberry Pi?
 8. **Not verified:** Firebase sign-in, Firestore saving, the rules and "Save for the team" (no Firebase project
    yet); iPhone Safari and real Android phones, including playing with the screen off; count-in
    timing by ear; tempo on fast songs; how the shifted audio sounds.
+
+## Milestone 6: private leader list, instant admin, archive, problem reports, ready to host — 2026-12-16
+
+**Tool(s) used:** Claude Code (Opus 5.5) in VS Code, Firebase CLI 15.13 local emulators, headless Chrome, web
+search (DreamHost and GitHub Pages plans).
+
+**What I asked for:** No email addresses in public files. Shift should update at once in Admin. Drop the tempo
+controls, keep the BPM. Clearer guitar line, as pills. Search as I type. Setlists newest first, past ones
+faded, the upcoming one marked, and a sensible way to archive in bulk. Can it run on GitHub Pages or a
+DreamHost subdomain, and move to its own domain later? A beta flag, and a way for members without a
+GitHub account to report problems.
+
+**What I kept as-is:** The player, the page layouts, trial mode, autosave.
+
+**What I changed or rejected, and why:**
+- **Leaders are listed in a private Firestore collection,** not in `config.js` or the rules. Environment
+  variables were considered and rejected: a web page can only use values it sends to every visitor. The
+  Firebase config itself is safe to publish.
+- **Label:** "Guitar capo", not my suggestion "Guitar tuning", because a capo doesn't change the tuning.
+- **Search as you type:** known songs match on every letter; YouTube is asked after a 0.7 s pause. Each
+  YouTube search takes about 3 s, so asking on every letter would be slow and could get us blocked.
+- **One archive button, "older than 3 months",** instead of month/quarter/year choices. Nothing is deleted,
+  any setlist can be restored, and the archive page groups them by year.
+- **Problem reports go to Firestore,** with the page, song and browser added automatically. Leaders read them
+  in Admin and can open a ready-filled GitHub issue, which leaves out the reporter's name.
+- **Hosting:** the pages can live on any web host (`API_BASE` points them at the server). The server half
+  can't run on GitHub Pages, and DreamHost documents Node.js only for VPS and dedicated plans.
+
+**Something the AI got wrong that I had to catch:**
+1. **I raised the email question; the real leak was elsewhere.** The app wrote the signed-in leader's email into
+   every song and setlist, which anyone can read. The database was still empty, so nothing leaked. A test now
+   checks that no address is in public data.
+2. **Shift was slow because of a deliberate wait:** the row refused to redraw until the menu lost focus.
+3. **The 2× button had no limit** and saved numbers like 4190. Values outside 40-220 are now ignored, and the
+   detected BPM replaces any saved one when the song is played.
+4. **Leaders could not have saved detected keys:** the first rules required a shift, which a newly detected song
+   doesn't have, and the app hid the error. Found while rewriting the rules.
+5. Saving a new setlist for the first time rebuilt the form and took the cursor away mid-typing.
+6. The default date used UTC, so before 9 am in Korea it would have been a Saturday.
+7. A key detected before signing in was never saved for the team.
+8. The Beta badge made the header too wide for phones (524 px). Caught by the browser test.
+9. Saves seemed to freeze in the new Firebase test. Cause: Chrome's connection limit with the local emulator;
+   14 of 14 saves worked once that was ruled out.
+10. **Not verified:** Google sign-in on the real project (tested only on the emulator), the real DreamHost and
+    Tailscale set-up, real phones.

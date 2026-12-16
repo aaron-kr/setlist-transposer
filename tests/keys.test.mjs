@@ -1,10 +1,10 @@
 // Key arithmetic, capo hints, safe links and YouTube-link parsing (public/js/keys.js).
 import { KEYS, keyName, nearestShift, capoHints, keyLabel, playKey, safeUrl, videoIdFrom } from '../public/js/keys.js';
+import { groupSetlists, nextSunday, localDate, archiveCutoff, archivable } from '../public/js/setlists.js';
 
 let fails = 0;
 const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${JSON.stringify(got)}${ok ? '' : ` (want ${JSON.stringify(want)})`}`); if (!ok) fails++; };
 const K = n => KEYS.indexOf(n);
-const plain = s => s.replace(/<\/?b>/g, '').replace(/&nbsp;/g, ' ');
 
 eq('B → A is −2', nearestShift(K('B'), K('A')), -2);
 eq('A → B is +2', nearestShift(K('A'), K('B')), 2);
@@ -14,9 +14,9 @@ eq('C → F# is −6 (tie goes down)', nearestShift(K('C'), K('F#')), -6);
 eq('every pair lands on the target', KEYS.every((_, a) => KEYS.every((__, b) => (((a + nearestShift(a, b)) % 12) + 12) % 12 === b)), true);
 eq('key names wrap', [keyName(-1), keyName(14), keyName(4, true)], ['B', 'D', 'Em']);
 eq('labels', [keyLabel(K('G'), false, 2), keyLabel(K('G'), false, 0), keyLabel(undefined, false, -2), playKey(K('E'), true, -2)], ['G → A', 'G', '−2', 'Dm']);
-eq('capo for A major', plain(capoHints(K('A'), false)), 'No capo, A shapes  ·  Capo 2, G shapes  ·  Capo 5, E shapes');
-eq('capo for Ab major', plain(capoHints(K('Ab'), false)), 'Capo 1, G shapes  ·  Capo 4, E shapes  ·  Capo 6, D shapes');
-eq('capo for F#m', plain(capoHints(K('F#'), true)), 'Capo 2, Em shapes  ·  Capo 4, Dm shapes');
+eq('capo for A major', capoHints(K('A'), false), ['No capo: A shapes', 'Capo 2: G shapes', 'Capo 5: E shapes']);
+eq('capo for Ab major', capoHints(K('Ab'), false), ['Capo 1: G shapes', 'Capo 4: E shapes', 'Capo 6: D shapes']);
+eq('capo for F#m', capoHints(K('F#'), true), ['Capo 2: Em shapes', 'Capo 4: Dm shapes']);
 
 // Sheet-music links are shown as clickable links, so only http(s) may pass.
 eq('Drive link allowed', safeUrl('https://drive.google.com/file/d/abc/view?usp=sharing'), 'https://drive.google.com/file/d/abc/view?usp=sharing');
@@ -29,6 +29,17 @@ eq('watch link with playlist', videoIdFrom('https://www.youtube.com/watch?v=dQw4
 eq('shorts', videoIdFrom('youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 eq('bare 11-char word is a search, not an id', videoIdFrom('hallelujahs'), null);
 eq('other site', videoIdFrom('https://vimeo.com/123'), null);
+
+// Setlist order: newest first, the nearest upcoming one marked, past and archived separate
+const lists = [['a', '2026-12-13'], ['b', '2026-12-27'], ['c', '2026-12-20'], ['d', ''], ['e', '2026-08-30'], ['f', '2025-12-21', true]].map(([id, date, archived]) => ({ id, date, archived }));
+const g = groupSetlists(lists, '2026-12-16');
+eq('next up is the nearest upcoming date', g.next.id, 'c');
+eq('active, past, archived', [g.active, g.past, g.archived].map(l => l.map(p => p.id).join('')), ['dbc', 'ae', 'f']);
+eq('a setlist dated today is still next', groupSetlists(lists, '2026-12-20').next.id, 'c');
+eq('coming Sunday, early morning local time', nextSunday(new Date(2026, 11, 16, 1, 0)), '2026-12-20');
+eq('date is local, not UTC', localDate(new Date(2026, 11, 20, 0, 30)), '2026-12-20');
+eq('3-month cut-off at a month end', archiveCutoff(new Date(2026, 4, 31)), '2026-02-28');
+eq('only old, unarchived team setlists', archivable([...lists, { id: 't', date: '2026-01-01', trial: true }], '2026-09-16').map(p => p.id), ['e']);
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

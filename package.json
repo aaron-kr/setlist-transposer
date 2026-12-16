@@ -1,6 +1,6 @@
 {
   "name": "setlist-transposer",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "YouTube search + playlists for worship bands, with a saved key per song transposed in real time in the browser (yt-dlp stream proxy + Web Audio phase vocoder, Firebase).",
   "type": "module",
   "private": true,
@@ -10,7 +10,8 @@
     "update-ytdlp": "node scripts/setup.mjs --ytdlp-only",
     "test": "node tests/sync.test.mjs && node tests/pitch.test.mjs && node tests/keys.test.mjs && node tests/practice.test.mjs",
     "test:keydetect": "node tests/key.test.mjs && node tests/tempo.test.mjs",
-    "test:e2e": "node tests/e2e.test.mjs"
+    "test:e2e": "node tests/e2e.test.mjs",
+    "test:firebase": "firebase emulators:exec --project demo-setlist \"node tests/firebase.test.mjs\""
   },
   "engines": {
     "node": ">=18"

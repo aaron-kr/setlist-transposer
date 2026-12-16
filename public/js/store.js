@@ -1,19 +1,21 @@
 // Data layer.
 //
 // Official data lives in Firestore and only worship leaders (signed in with a listed Google
-// account) can change it. Everyone else, and everyone while Firebase isn't set up yet, works
+// account, listed in the private "leaders" collection) can change it. Everyone else, and everyone while Firebase isn't set up yet, works
 // in a TRIAL: setlists and keys are kept in this browser only and deleted after 7 days.
 //
-//   songs/{videoId}     { k, o?, m?, oa?, oc?, bpm?, sheet?, sec?, t, ch?, updatedAt, by }
+//   songs/{videoId}     { k, o?, m?, oa?, oc?, bpm?, sheet?, sec?, t, ch?, updatedAt }
 //     k = default shift (semitones), o = original key 0-11 (C..B), m = minor, oa = auto-detected,
 //     oc = detection confidence, bpm = tempo, sheet = sheet-music link, sec = [{n, a, b}] sections
-//   playlists/{id}      { t, date?, leader?, notes?, items: [{ v, t, ch?, k?, sheet?, n? }], updatedAt, by }
+//   playlists/{id}      { t, date?, leader?, notes?, archived?, items: [{ v, t, ch?, k?, sheet?, n? }], updatedAt }
 //     item.k overrides the song's key for this setlist; item.sheet overrides the song's sheet link.
 
-import { firebaseConfig, LEADER_EMAILS } from './config.js';
+import { firebaseConfig } from './config.js';
+import { archivable, byDateDesc } from './setlists.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2';
 const TRIAL_DAYS = 7;
+const EMULATOR = location.hostname === 'localhost' && new URLSearchParams(location.search).has('emulator');
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const DAY = 24 * 3600 * 1000;
@@ -32,6 +34,7 @@ function cleanPlaylist(pl) {
     ...(pl.date ? { date: String(pl.date).slice(0, 10) } : {}),
     ...(pl.leader ? { leader: String(pl.leader).slice(0, 80) } : {}),
     ...(pl.notes ? { notes: String(pl.notes).slice(0, 2000) } : {}),
+    ...(pl.archived ? { archived: true } : {}),
     items: (pl.items || []).map(i => {
       const it = clean(i, ITEM_FIELDS);
       it.t = String(it.t || '').slice(0, 200);
@@ -53,14 +56,17 @@ class Store extends EventTarget {
     this.trialSongs = new Map();  // this device only, expire after TRIAL_DAYS
     this.trialLists = new Map();
     this.ready = false;
+    this._leader = false;
     this._fb = null;
   }
 
-  /** A signed-in Google account on the leader list. */
-  get isLeader() {
-    if (this.mode !== 'firebase') return false;
-    const email = this.user?.email?.toLowerCase();
-    return !!email && LEADER_EMAILS.map(e => e.toLowerCase()).includes(email);
+  /** A signed-in Google account with a document in "leaders". The rules check the same thing. */
+  get isLeader() { return this.mode === 'firebase' && !!this.user && this._leader; }
+  async _checkLeader(user) {
+    if (!user?.email) return false;
+    const { fs, db } = this._fb;
+    try { return (await fs.getDoc(fs.doc(db, 'leaders', user.email.toLowerCase()))).exists(); }
+    catch (e) { console.warn('Leader check failed', e); return false; }
   }
   get canEdit() { return this.isLeader; }
   canEditPlaylist(pl) { return !!pl && (pl.trial || this.canEdit); }
@@ -76,16 +82,30 @@ class Store extends EventTarget {
       const [app, auth, fs] = await Promise.all([
         import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`),
       ]);
-      const fbApp = app.initializeApp(firebaseConfig);
+      const fbApp = app.initializeApp(EMULATOR ? { apiKey: 'demo', projectId: 'demo-setlist' } : firebaseConfig);
       this._fb = { auth, fs, a: auth.getAuth(fbApp), db: fs.getFirestore(fbApp) };
       this.mode = 'firebase';
-      auth.onAuthStateChanged(this._fb.a, user => { this.user = user; this._emit('auth'); });
+      this._useEmulators();
+      auth.onAuthStateChanged(this._fb.a, async user => {
+        const leader = await this._checkLeader(user);
+        if (this._fb.a.currentUser !== user) return; // signed out or switched meanwhile
+        this.user = user; this._leader = leader; this._emit('auth');
+      });
       await this.refresh();
     } catch (e) {
       console.error('Firebase failed', e);
       this.mode = 'local'; this._fb = null;
       this._emit('error', { message: 'Could not connect to Firebase. Only trial setlists (this device) are available.' });
     }
+  }
+
+  /** Tests only (npm run test:firebase): use a local copy of Firebase, never the real project. */
+  _useEmulators() {
+    if (!EMULATOR) return;
+    const { auth, fs, a, db } = this._fb;
+    auth.connectAuthEmulator(a, 'http://127.0.0.1:9199', { disableWarnings: true });
+    fs.connectFirestoreEmulator(db, '127.0.0.1', 8181);
+    window.testSignIn = email => auth.signInWithCredential(a, auth.GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true })));
   }
 
   async refresh() {
@@ -136,7 +156,9 @@ class Store extends EventTarget {
   song(v) {
     const off = this.songs.get(v), tri = this.canEdit ? null : this.trialSongs.get(v);
     if (!off && !tri) return null;
-    return { ...(off || {}), ...(tri || {}), v, trial: !!tri };
+    const s = { ...(off || {}), ...(tri || {}), v, trial: !!tri };
+    if (!(s.bpm >= 40 && s.bpm <= 220)) delete s.bpm; // v0.5's 2× button could save any number
+    return s;
   }
 
   /** Leaders save for everyone; others save a trial copy on this device. */
@@ -149,22 +171,19 @@ class Store extends EventTarget {
       return { saved: 'trial' };
     }
     const prev = this.songs.get(v) || {};
-    const song = { ...prev, ...data, v, updatedAt: Date.now(), by: this.user.email };
+    const song = { ...prev, ...data, v, updatedAt: Date.now() };
     for (const k of Object.keys(song)) if (song[k] === undefined) delete song[k];
-    this.songs.set(v, song);
+    this.songs.set(v, song); this._emit('change'); // show it now, save it in the background
     const { fs, db } = this._fb;
     const doc = clean(song, SONG_FIELDS);
     for (const f of SONG_FIELDS) if (!(f in doc) && f in data) doc[f] = fs.deleteField();
-    await fs.setDoc(fs.doc(db, 'songs', v), { ...doc, by: song.by, updatedAt: fs.serverTimestamp() }, { merge: true });
-    this._emit('change');
+    await fs.setDoc(fs.doc(db, 'songs', v), { ...doc, updatedAt: fs.serverTimestamp() }, { merge: true });
     return { saved: 'official' };
   }
 
   // ---------- setlists ----------
   playlistList() {
-    const ts = p => (typeof p.updatedAt === 'number' ? p.updatedAt : p.updatedAt?.toMillis?.() || 0);
-    const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || ts(b) - ts(a);
-    return [...[...this.playlists.values()].sort(byDate), ...[...this.trialLists.values()].sort(byDate)];
+    return [...this.playlists.values(), ...this.trialLists.values()].sort(byDateDesc);
   }
 
   async getPlaylist(id) {
@@ -191,11 +210,10 @@ class Store extends EventTarget {
       this.trialLists.set(id, saved); this._saveTrial(); this._emit('change');
       return saved;
     }
-    const saved = { ...doc, id, updatedAt: Date.now(), by: this.user.email };
-    this.playlists.set(id, saved);
+    const saved = { ...doc, id, updatedAt: Date.now() };
+    this.playlists.set(id, saved); this._emit('change');
     const { fs, db } = this._fb;
-    await fs.setDoc(fs.doc(db, 'playlists', id), { ...doc, by: saved.by, updatedAt: fs.serverTimestamp() });
-    this._emit('change');
+    await fs.setDoc(fs.doc(db, 'playlists', id), { ...doc, updatedAt: fs.serverTimestamp() });
     return saved;
   }
 
@@ -222,6 +240,26 @@ class Store extends EventTarget {
     this.trialLists.delete(id); this._saveTrial(); this._emit('change');
     return saved;
   }
+
+  /** Put every team setlist older than 3 months in the archive. Returns how many. */
+  async archiveOld() {
+    const old = archivable([...this.playlists.values()]);
+    for (const p of old) await this.savePlaylist({ ...p, archived: true });
+    return old.length;
+  }
+
+  // ---------- problem reports ----------
+  async sendReport(r) {
+    if (!this._fb) throw new Error('Firebase is not available');
+    const { fs, db } = this._fb;
+    await fs.addDoc(fs.collection(db, 'reports'), { ...clean(r, ['text', 'name', 'page', 'song', 'device']), at: fs.serverTimestamp() });
+  }
+  async listReports() {
+    const { fs, db } = this._fb;
+    const q = await fs.getDocs(fs.query(fs.collection(db, 'reports'), fs.orderBy('at', 'desc'), fs.limit(100)));
+    return q.docs.map(d => ({ ...d.data(), id: d.id }));
+  }
+  async deleteReport(id) { const { fs, db } = this._fb; await fs.deleteDoc(fs.doc(db, 'reports', id)); }
 
   trialDaysLeft(pl) { return pl?.expires ? Math.max(0, Math.ceil((pl.expires - Date.now()) / DAY)) : 0; }
 

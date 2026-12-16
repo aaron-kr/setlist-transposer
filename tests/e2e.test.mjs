@@ -1,5 +1,7 @@
 // End-to-end test in real headless Chrome against real YouTube: npm run test:e2e
 // Needs internet and npm run setup. Screenshots go to the folder in argv[2] (default: temp).
+import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
@@ -16,7 +18,7 @@ const ytFrame = `!!document.querySelector('.yt iframe, iframe.yt, iframe#yt')`;
 try {
   await step('home', async () => {
     await b.goto('./');
-    check('home says trial mode when Firebase is not set up', (await text('#panel')).includes('Trial mode'));
+    check('home says trial mode when not signed in', (await text('#panel')).includes('Trial mode'));
     await b.shot(path.join(OUT, 'e2e-1-home.png'));
   });
 
@@ -31,7 +33,8 @@ try {
     await b.waitFor(`document.querySelectorAll('.ed-item select[data-f=key]').length === 2`, 'detected keys in admin', 60000);
     await b.waitFor(`/^#(?!new)/.test(location.hash)`, 'autosave');
     check('admin: songs added, keys detected', true, await b.evaluate(`[...document.querySelectorAll('.ed-item')].map(li => li.querySelector('[data-f=t]').value + ' ' + li.querySelector('.fact').textContent.trim()).join(' | ')`));
-    // play song 1 in A (from G: +2)
+    // play song 1 in A (from G: +2); the shift must show at once, with the menu still focused
+    check('admin: shift shows immediately', (await b.evaluate(`(() => { const s = document.querySelector('.ed-item select[data-f=key]'); s.focus(); s.value = '5'; s.dispatchEvent(new Event('change', { bubbles: true })); return document.querySelector('.ed-item .f-shift').textContent; })()`)) === '−2');
     await b.evaluate(`(() => { const s = document.querySelector('.ed-item select[data-f=key]'); s.value = '9'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await b.evaluate(`(() => { const s = document.querySelector('.ed-item [data-f=sheet]'); s.value = 'https://drive.google.com/file/d/example/view'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await sleep(1500);
@@ -41,6 +44,12 @@ try {
     await b.click('.ed-item [data-act=down]'); await sleep(1200);
     check('admin: reorder', JSON.parse(await b.evaluate(`JSON.stringify(Object.values(JSON.parse(localStorage.getItem('st.trialLists')))[0].items.map(i => i.v))`))[1] === 'XtwIT8JjddM');
     await b.click('.ed-item:nth-child(2) [data-act=up]'); await sleep(1200);
+    // search as you type: known songs at once, YouTube after a pause, typing is never interrupted
+    await b.evaluate(`document.querySelector('#addQ').focus()`);
+    for (const c of 'beautiful') { await b.send('Input.insertText', { text: c }); await sleep(60); }
+    check('search as you type: your own songs show at once', (await text('#results')).startsWith('Songs you’ve used before'));
+    await b.waitFor(`document.querySelectorAll('#results .row').length > 5`, 'YouTube results while typing', 30000);
+    check('search as you type: YouTube results follow, still typing', await b.evaluate(`document.activeElement.id === 'addQ' && document.activeElement.value === 'beautiful'`));
     await b.shot(path.join(OUT, 'e2e-2-admin.png'));
   });
 
@@ -72,6 +81,7 @@ try {
   });
 
   await step('practice', async () => {
+    check('guitar capo pills', (await b.evaluate(`[...document.querySelectorAll('.capo-pill')].map(e => e.textContent).join(' | ')`)) === 'No capo: A shapes | Capo 2: G shapes | Capo 5: E shapes');
     check('tempo shown', /^\d+$/.test(await text('#bpmVal')), `(${await text('#bpmVal')} BPM)`);
     await b.click('#setA'); await sleep(4000); await b.click('#setB');
     const ab = await text('#abTimes');
@@ -119,6 +129,26 @@ try {
     await b.waitFor(`document.querySelector('#origVal').textContent.length > 0`, 'key of a searched song', 60000);
     check('original key detected for it', /^[A-G]/.test(await text('#origVal')), `(${await text('#origVal')}, ${await text('#bpmVal')} BPM)`);
   });
+  await step('pages hosted elsewhere (DreamHost / GitHub Pages)', async () => {
+    // serve only public/ from another address, with API_BASE pointing at our server
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+    const site = http.createServer((q, r) => {
+      const f = new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html');
+      let body; try { body = fs.readFileSync(new URL('../public' + f, import.meta.url)); } catch { r.writeHead(404); return r.end(); }
+      if (f.endsWith('config.js')) body = String(body).replace("API_BASE = ''", `API_BASE = '${b.base}'`);
+      r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); r.end(body);
+    });
+    await new Promise(r => site.listen(0, '127.0.0.1', r));
+    try {
+      await b.goto(`http://localhost:${site.address().port}/#/search/goodness%20of%20god`);
+      await b.waitFor(`document.querySelectorAll('.row').length > 5`, 'results', 45000);
+      await b.click('.row'); await sleep(3000); await b.click('#kUp');
+      await b.waitFor(`document.querySelector('#chip').textContent.includes('real time')`, 'transposed audio', 45000);
+      await b.waitFor(`(() => { const a = document.querySelector('#audio'); return !a.paused && a.currentTime > 2; })()`, 'audio playing');
+      check('hosted elsewhere: search and transposing use our server', await b.evaluate(`document.querySelector('#audio').src.startsWith('${b.base}')`));
+    } finally { site.close(); }
+  });
+
   await step('plain http address (phone on Wi-Fi)', async () => {
     await b.goto(b.base.replace('localhost', 'band.test') + '#/search/' + encodeURIComponent('goodness of god'));
     await b.waitFor(`document.querySelectorAll('.row').length > 5`, 'results', 45000);

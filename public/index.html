@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Setlist Transposer</title>
   <meta name="description" content="Search YouTube, save the key for every song, and play your worship setlist transposed.">
+  <meta name="robots" content="noindex">
   <meta name="theme-color" content="#14161a">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
@@ -71,12 +72,8 @@
             <span id="shiftVal" class="k-main">±0</span>
           </div>
           <div class="kbox bpm-box">
-            <span class="kbox-lbl">Tempo</span>
-            <span class="bpm-row">
-              <span id="bpmVal" class="k-main">…</span>
-              <button id="bpmHalf" class="tiny" type="button" title="Half tempo (if it was detected twice too fast)">½×</button>
-              <button id="bpmDouble" class="tiny" type="button" title="Double tempo (if it was detected half too slow)">2×</button>
-            </span>
+            <span class="kbox-lbl">BPM</span>
+            <span id="bpmVal" class="k-main" title="Detected from the recording">…</span>
           </div>
           <span id="saveState" class="save-state"></span>
         </div>
@@ -146,7 +143,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <audio id="audio" preload="auto" playsinline></audio>
+  <audio id="audio" preload="auto" playsinline crossorigin="anonymous"></audio>
 
   <script type="module" src="js/app.js"></script>
 </body>

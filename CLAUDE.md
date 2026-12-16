@@ -53,19 +53,29 @@ Also update `README.md` when setup, commands or behaviour change.
   controls). Key changes only set the shifter's `pitch` parameter, so they are instant. Key 0 is
   the plain embed. Audio-only mode uses the stream alone (lock screen / background).
 - `analyze.js` also finds tempo and beats (`detectTempo`). Half/double tempo can't be decided from the
-  audio (tried, see AI_LOG milestone 5), so the UI has ½× / 2×.
+  audio (tried, see AI_LOG milestone 5). BPM is display only: the owner asked for no tempo controls.
 - Pages: `index.html` + `app.js` (with `?setlist=ID` it is the setlist page), `admin.html` + `admin.js`,
   `setlist.html` (redirect). Shared: `keys.js` (music maths, `safeUrl`, `esc`), `api.js`, `practice.js`
   (A–B loop, count-in).
 - `public/js/store.js`: leaders write to Firestore; everyone else writes a 7-day trial in
   localStorage. `songs/{videoId}` holds the usual key, `playlists/{id}` the setlists; an item's `k`
   and `sheet` override the song's.
-- `firestore.rules`: public read, writes only by leader emails.
+- `firestore.rules`: public read; writes only by leaders, listed in the private `leaders` collection (document ID =
+  lowercase email). `reports`: anyone creates, leaders read. Run `npm run test:firebase` after any change, and
+  tell the owner to paste the new rules into the console.
+- `setlists.js`: next / past / archived grouping, local dates. `report.js`: Beta badge and report dialog.
+- `config.js`: `API_BASE` (pages hosted apart from the server), `BETA`, `ISSUES_URL`.
 - Tests: `npm test` (offline), `npm run test:keydetect` (songs in cache), `npm run test:e2e` (headless Chrome
   + real YouTube; `tests/browser.mjs` is the driver). **Run test:e2e after any UI change and look at the
   screenshots**: it found five bugs that syntax checks and unit tests had missed.
 
 ## Gotchas
+
+- **Never put an email address in `public/`, the rules, the docs or any publicly readable Firestore document.**
+- The page updates first and saves in the background. Don't make the UI wait for a save or for focus to leave.
+- Use `localDate()`, never `toISOString().slice(0, 10)`, for calendar dates: in Korea that is yesterday until 9 am.
+- The Firestore emulator outlives its test on Windows (the test calls `/shutdown`), and Chrome's Back-button
+  cache starves it of connections, so saves appear to freeze. That is the test setup, not the app.
 
 - A cross-origin YouTube iframe's audio cannot be processed by the page. Do not try Web Audio
   on the embed; that is why the server exists.

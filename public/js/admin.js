@@ -4,20 +4,58 @@
 import { store } from './store.js';
 import { KEYS, keyName, fmtShift, nearestShift, safeUrl, esc, videoIdFrom, fmtTime } from './keys.js';
 import { apiGet, analyze, setlistUrl } from './api.js';
+import { groupSetlists, nextSunday, archivable, ARCHIVE_AFTER_MONTHS } from './setlists.js';
+import { setupReporting } from './report.js';
+import { ISSUES_URL } from './config.js';
 
 const $ = s => document.querySelector(s);
 let current = null;      // working copy of the setlist being edited
 let dirty = false, saveTimer = null;
-let results = [];        // search results
+const search = { q: '', items: [], loading: false, error: '', seq: 0 }; // add-songs search
 
 // ---------- list ----------
+function listRow(p, { past = false, next = false } = {}) {
+  return `<li><a href="#${esc(p.id)}" class="${p.id === current?.id ? 'on' : ''}${past ? ' past' : ''}">
+    ${next ? '<span class="mark" title="Next up" aria-label="Next up">▶</span>' : ''}
+    <span class="t1">${esc(p.t)}</span>
+    <span class="t2">${esc([p.date, p.leader, `${p.items.length} song${p.items.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '))}${p.trial ? ' · <span class="trial-badge">Trial</span>' : ''}${!store.canEditPlaylist(p) ? ' · view only' : ''}</span>
+  </a></li>`;
+}
 function renderList() {
-  const id = current?.id;
-  $('#setlists').innerHTML = store.playlistList().map(p => `
-    <li><a href="#${esc(p.id)}" class="${p.id === id ? 'on' : ''}">
-      <span class="t1">${esc(p.t)}</span>
-      <span class="t2">${esc([p.date, p.leader, `${p.items.length} songs`].filter(Boolean).join(' · '))}${p.trial ? ' · <span class="trial-badge">Trial</span>' : ''}${!store.canEditPlaylist(p) ? ' · view only' : ''}</span>
-    </a></li>`).join('') || '<li class="muted">No setlists yet.</li>';
+  const g = groupSetlists(store.playlistList());
+  const archiveOpen = $('#archive')?.open || g.archived.some(p => p.id === current?.id);
+  $('#setlists').innerHTML = [
+    ...g.active.map(p => listRow(p, { next: p === g.next })),
+    ...g.past.map(p => listRow(p, { past: true })),
+  ].join('') || '<li class="muted">No setlists yet.</li>';
+  const old = archivable(g.past).length;
+  $('#archiveBox').innerHTML = `
+    ${store.canEdit ? `<button id="archiveBtn" class="btn small ghost" type="button" ${old ? '' : 'disabled'} title="Moves them out of the way. Nothing is deleted, and you can restore them">Archive older than ${ARCHIVE_AFTER_MONTHS} months (${old})</button>` : ''}
+    ${g.archived.length ? `<details id="archive" ${archiveOpen ? 'open' : ''}><summary>Archive (${g.archived.length})</summary><ul class="admin-setlists">${g.archived.map(p => listRow(p, { past: true })).join('')}</ul></details>` : ''}`;
+}
+
+// ---------- problem reports (leaders) ----------
+let reports = [];
+async function loadReports() {
+  if (!store.canEdit) { reports = []; return renderReports(); }
+  try { reports = await store.listReports(); } catch (e) { console.warn(e); reports = []; }
+  renderReports();
+}
+function renderReports() {
+  const box = $('#reportsBox');
+  box.hidden = !store.canEdit;
+  if (box.hidden) { box.innerHTML = ''; return; }
+  const open = box.querySelector('details')?.open;
+  box.innerHTML = `<details ${open ? 'open' : ''}><summary>${reports.length ? `<b>Problem reports (${reports.length})</b>` : 'Problem reports (0)'}</summary>
+    <div class="reports">${reports.map(r => {
+      const when = r.at?.toDate?.().toLocaleString() || '';
+      const page = safeUrl(r.page);
+      // the reporter's name is left out of the GitHub issue on purpose
+      const issue = safeUrl(ISSUES_URL) && `${ISSUES_URL}/new?${new URLSearchParams({ title: r.text.split('\n')[0].slice(0, 80), body: [r.text, '', r.song && `Song: ${r.song}`, `Page: ${r.page || ''}`, `Device: ${r.device || ''}`, `When: ${when}`].filter(x => x != null && x !== false && x !== undefined).join('\n') })}`;
+      return `<div class="report" data-id="${esc(r.id)}"><p>${esc(r.text)}</p>
+        <div class="meta">${esc([r.name || 'No name', when, r.song].filter(Boolean).join(' · '))}${page ? ` · <a href="${esc(page)}">page</a>` : ''}<br>${esc(r.device || '')}</div>
+        <div>${issue ? `<a class="btn small" href="${esc(issue)}" target="_blank" rel="noopener">Make a GitHub issue</a> ` : ''}<button class="btn small ghost" data-act="done" type="button">Done, delete</button></div></div>`;
+    }).join('') || '<p class="muted">No reports.</p>'}</div></details>`;
 }
 
 function renderWho() {
@@ -35,7 +73,7 @@ function renderWho() {
   note.innerHTML = !store.authAvailable
     ? '🧪 <b>Trial mode.</b> Firebase isn’t set up yet (README → “Firebase”), so setlists you make here are kept on this device only and deleted after 7 days.'
     : store.user
-      ? `🧪 <b>Trial mode.</b> ${esc(store.user.email)} isn’t on the leader list (config.js + firestore.rules). Setlists you make are kept on this device only for 7 days.`
+      ? `🧪 <b>Trial mode.</b> ${esc(store.user.email)} isn’t on the leader list (README → “Firebase”). Setlists you make are kept on this device only for 7 days.`
       : '🧪 <b>Trial mode.</b> Sign in as a worship leader to edit the team’s setlists. Until then, setlists you make are kept on this device only for 7 days.';
 }
 
@@ -49,16 +87,12 @@ function open(id) {
   } else {
     const p = store.playlist(id);
     if (!p) { current = null; $('#editor').innerHTML = `<p class="empty">${store.ready ? 'Setlist not found.' : 'Loading…'}</p>`; renderList(); return; }
-    current = { id: p.id, trial: p.trial, t: p.t || '', date: p.date || '', leader: p.leader || '', notes: p.notes || '', items: p.items.map(i => ({ ...i })) };
+    current = { id: p.id, trial: p.trial, t: p.t || '', date: p.date || '', leader: p.leader || '', notes: p.notes || '', archived: !!p.archived, items: p.items.map(i => ({ ...i })) };
     dirty = false;
   }
   renderEditor(); renderList();
 }
 
-function nextSunday() {
-  const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7));
-  return d.toISOString().slice(0, 10);
-}
 
 function renderEditor() {
   const p = current;
@@ -73,14 +107,7 @@ function renderEditor() {
         <label>Leader <input id="fLeader" value="${esc(p.leader || '')}" maxlength="80" placeholder="Name" ${ro}></label>
       </div>
       <label class="ed-notes">Notes for the team <textarea id="fNotes" rows="2" maxlength="2000" placeholder="Rehearsal time, order notes, links…" ${ro}>${esc(p.notes || '')}</textarea></label>
-      <div class="ed-tools">
-        ${p.id ? `<a class="btn" href="${esc(setlistUrl(p.id))}">▶ Open setlist page</a>
-        <button class="btn" id="copyLink" type="button">Copy link</button>` : ''}
-        ${p.trial && store.canEdit ? '<button class="btn primary" id="promoteBtn" type="button">Save for the team</button>' : ''}
-        <span id="saveState" class="save-state">${p.trial ? 'Trial: this device only' : ''}</span>
-        <span class="spacer"></span>
-        ${p.id && editable ? '<button class="btn ghost danger" id="delBtn" type="button">Delete setlist</button>' : ''}
-      </div>
+      <div class="ed-tools" id="tools">${toolsHtml(editable)}</div>
     </div>
 
     <ol id="items" class="ed-items">${p.items.map((it, i) => itemRow(it, i, editable)).join('')}</ol>
@@ -97,6 +124,38 @@ function renderEditor() {
     </section>` : ''}`;
   bindEditor(editable);
   renderResults();
+}
+
+function toolsHtml(editable) {
+  const p = current;
+  return `${p.id ? `<a class="btn" href="${esc(setlistUrl(p.id))}">▶ Open setlist page</a>
+    <button class="btn" data-tool="copy" type="button">Copy link</button>` : ''}
+    ${p.trial && store.canEdit ? '<button class="btn primary" data-tool="promote" type="button">Save for the team</button>' : ''}
+    <span id="saveState" class="save-state">${p.trial ? 'Trial: this device only' : p.archived ? 'Archived' : ''}</span>
+    <span class="spacer"></span>
+    ${p.id && editable && !p.trial ? `<button class="btn ghost" data-tool="archive" type="button">${p.archived ? 'Restore from archive' : 'Archive'}</button>` : ''}
+    ${p.id && editable ? '<button class="btn ghost danger" data-tool="delete" type="button">Delete setlist</button>' : ''}`;
+}
+
+async function useTool(tool) {
+  if (tool === 'copy') {
+    try { await navigator.clipboard.writeText(setlistUrl(current.id)); toast(current.trial ? 'Copied (trial: works on this device only)' : 'Link copied'); }
+    catch { prompt('Copy this link:', setlistUrl(current.id)); }
+  } else if (tool === 'promote') {
+    await flush();
+    try { const s = await store.promoteTrial(current.id); dirty = false; location.hash = s.id; toast('Saved for the team'); }
+    catch (e) { toast(e.message); }
+  } else if (tool === 'archive') {
+    current.archived = !current.archived;
+    $('#tools').innerHTML = toolsHtml(true);
+    dirty = true; const saving = flush();
+    toast(current.archived ? 'Archived. You’ll find it under Archive' : 'Restored');
+    await saving;
+  } else if (tool === 'delete') {
+    if (!confirm(`Delete “${current.t || 'this setlist'}”? This can’t be undone. (Saved keys are kept.)`)) return;
+    try { await store.deletePlaylist(current.id); dirty = false; current = null; location.hash = ''; $('#editor').innerHTML = '<p class="empty">Deleted.</p>'; renderList(); }
+    catch (e) { toast(e.message); }
+  }
 }
 
 function itemRow(it, i, editable) {
@@ -119,7 +178,7 @@ function itemRow(it, i, editable) {
       <div class="ed-row">
         <span class="fact"><span class="fact-lbl">Orig</span> ${o != null ? esc(keyName(o, m)) : a?.failed ? '? <span title="Could not detect the key. Set the shift by hand.">(not detected)</span>' : '<span class="spinner"></span>'}</span>
         <label class="fact key"><span class="fact-lbl">Play in</span> ${keySel}</label>
-        <span class="fact"><span class="fact-lbl">Shift</span> ${fmtShift(k)}</span>
+        <span class="fact"><span class="fact-lbl">Shift</span> <span class="f-shift">${fmtShift(k)}</span></span>
         <span class="fact"><span class="fact-lbl">BPM</span> ${bpm ? Math.round(bpm) : (o == null ? '…' : '–')}</span>
       </div>
       <div class="ed-row">
@@ -140,30 +199,38 @@ const analysisCache = new Map();
 function analyseItems() {
   for (const it of current?.items || []) {
     const s = store.song(it.v);
-    if ((s?.o != null && s?.bpm) || analysisCache.has(it.v)) continue;
+    if (s?.o != null && s?.bpm) continue;
+    if (analysisCache.has(it.v)) { saveDetected(it, analysisCache.get(it.v)); continue; } // found before signing in
     analysisCache.set(it.v, null);
-    analyze(it.v).then(a => {
-      analysisCache.set(it.v, a);
-      if (store.canEdit) {
-        const cur = store.song(it.v) || {};
-        store.saveSong(it.v, {
-          ...(cur.o == null && a.key ? { o: a.key.tonic, m: a.key.mode === 'minor', oa: true, oc: a.key.confidence } : {}),
-          ...(!cur.bpm && a.tempo ? { bpm: a.tempo.bpm } : {}),
-          t: cur.t || it.t, ...(it.ch ? { ch: it.ch } : {}),
-        }).catch(() => {});
-      }
-      rerenderItems();
-    }).catch(() => { analysisCache.set(it.v, { failed: true }); rerenderItems(); });
+    analyze(it.v).then(a => { analysisCache.set(it.v, a); saveDetected(it, a); rerenderItems(); })
+      .catch(() => { analysisCache.set(it.v, { failed: true }); rerenderItems(); });
   }
+}
+/** Leaders: remember detected keys and tempos for the whole team. */
+function saveDetected(it, a) {
+  if (!store.canEdit || !a?.key) return;
+  const cur = store.song(it.v) || {};
+  if (cur.o != null && cur.bpm) return;
+  store.saveSong(it.v, {
+    ...(cur.o == null ? { o: a.key.tonic, m: a.key.mode === 'minor', oa: true, oc: a.key.confidence } : {}),
+    ...(!cur.bpm && a.tempo ? { bpm: a.tempo.bpm } : {}),
+    t: cur.t || it.t, ...(it.ch ? { ch: it.ch } : {}),
+  }).catch(e => console.warn('Could not save the detected key', e));
 }
 let itemsTimer;
 function rerenderItems() {
   clearTimeout(itemsTimer);
   itemsTimer = setTimeout(() => {
     const el = $('#items'); if (!el || !current) return;
-    if (el.contains(document.activeElement)) return rerenderItems(); // wait until not typing
     const editable = !current.id || store.canEditPlaylist(store.playlist(current.id));
-    el.innerHTML = current.items.map((it, i) => itemRow(it, i, editable)).join('');
+    let waiting = false;
+    [...el.children].forEach((li, i) => {
+      if (li.contains(document.activeElement)) { waiting = true; return; } // don't redraw what someone is editing
+      const t = document.createElement('template');
+      t.innerHTML = itemRow(current.items[i], i, editable).trim();
+      li.replaceWith(t.content);
+    });
+    if (waiting) rerenderItems();
   }, 400);
 }
 
@@ -172,20 +239,7 @@ function bindEditor(editable) {
   if (!editable) return;
   const meta = { fTitle: 't', fDate: 'date', fLeader: 'leader', fNotes: 'notes' };
   for (const [id, f] of Object.entries(meta)) $('#' + id).addEventListener('input', e => { current[f] = e.target.value; changed(); });
-  $('#copyLink')?.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(setlistUrl(current.id)); toast(current.trial ? 'Copied (trial: works on this device only)' : 'Link copied'); }
-    catch { prompt('Copy this link:', setlistUrl(current.id)); }
-  });
-  $('#promoteBtn')?.addEventListener('click', async () => {
-    await flush();
-    try { const s = await store.promoteTrial(current.id); dirty = false; location.hash = s.id; toast('Saved for the team'); }
-    catch (e) { toast(e.message); }
-  });
-  $('#delBtn')?.addEventListener('click', async () => {
-    if (!confirm(`Delete “${current.t || 'this setlist'}”? This can’t be undone. (Saved keys are kept.)`)) return;
-    try { await store.deletePlaylist(current.id); current = null; location.hash = ''; $('#editor').innerHTML = '<p class="empty">Deleted.</p>'; renderList(); }
-    catch (e) { toast(e.message); }
-  });
+  $('#tools').addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (b) useTool(b.dataset.tool); });
 
   const items = $('#items');
   items.addEventListener('input', e => {
@@ -210,7 +264,8 @@ function bindEditor(editable) {
     if (f === 'key' && o != null) it.k = nearestShift(o, Number(e.target.value));
     else if (f === 'shift') it.k = Number(e.target.value);
     else return;
-    changed(); rerenderItems();
+    li.querySelector('.f-shift').textContent = fmtShift(it.k); // at once; saving happens in the background
+    changed();
   });
   items.addEventListener('click', e => {
     const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
@@ -247,26 +302,67 @@ function bindEditor(editable) {
       catch (err) { toast(err.message); }
       $('#addQ').value = ''; return;
     }
-    results = []; $('#results').innerHTML = '<li class="skeleton"></li>'.repeat(4);
-    try { const j = await apiGet('/api/search', { q }); results = j.items.map(i => ({ v: i.id, t: i.title, ch: i.channel, d: i.duration })); }
-    catch (err) { toast(err.message); }
-    renderResults();
+    searchYouTube(q);
   });
+  $('#addQ').addEventListener('input', e => typed(e.target.value));
   $('#results').addEventListener('click', e => {
     const b = e.target.closest('[data-add]'); if (!b) return;
-    addSong(results[b.dataset.add]);
-    b.textContent = '✓ Added'; b.disabled = true;
+    addSong(shown[b.dataset.add]);
   });
 }
 
+// ---------- search as you type ----------
+// Songs the team already uses match on every letter (they're on this page already). YouTube is
+// asked once you pause: each search takes our server ~3 s, so asking on every letter would be slow
+// and could get us blocked.
+const TYPING_PAUSE = 700;
+let typeTimer, shown = [];
+function typed(value) {
+  const q = value.trim();
+  clearTimeout(typeTimer);
+  if (q === search.q) return;
+  Object.assign(search, { q, items: [], error: '', loading: false, seq: search.seq + 1 });
+  const isLink = /^https?:|youtu\.?be/i.test(q);
+  if (q.length >= 2 && !isLink) { search.loading = true; typeTimer = setTimeout(() => searchYouTube(q), TYPING_PAUSE); }
+  renderResults();
+}
+async function searchYouTube(q) {
+  clearTimeout(typeTimer);
+  const seq = ++search.seq;
+  Object.assign(search, { q, items: [], error: '', loading: true });
+  renderResults();
+  try {
+    const j = await apiGet('/api/search', { q });
+    if (seq !== search.seq) return; // something newer was typed
+    search.items = j.items.map(i => ({ v: i.id, t: i.title, ch: i.channel, d: i.duration }));
+  } catch (e) { if (seq !== search.seq) return; search.error = e.message; }
+  search.loading = false;
+  renderResults();
+}
+function knownSongs(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const all = new Map([...store.trialSongs, ...store.songs]);
+  for (const p of store.playlistList()) for (const i of p.items) if (!all.get(i.v)?.t) all.set(i.v, i);
+  return [...all.values()].filter(s => s.t && words.every(w => s.t.toLowerCase().includes(w))).slice(0, 5).map(s => ({ v: s.v, t: s.t, ch: s.ch }));
+}
 function renderResults() {
-  const el = $('#results'); if (!el) return;
-  const have = new Set(current?.items.map(i => i.v));
-  el.innerHTML = results.map((r, i) => `<li class="row">
+  const el = $('#results'); if (!el || !current) return;
+  const have = new Set(current.items.map(i => i.v));
+  const known = /^https?:/i.test(search.q) ? [] : knownSongs(search.q);
+  const ids = new Set(known.map(s => s.v));
+  shown = [...known, ...search.items.filter(s => !ids.has(s.v))];
+  const row = (r, i) => `<li class="row">
     <div class="thumb"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(r.v)}/mqdefault.jpg" alt="">${r.d ? `<span class="dur">${fmtTime(r.d)}</span>` : ''}</div>
     <div class="row-text"><div class="row-title">${esc(r.t)}</div><div class="row-sub">${esc(r.ch || '')}</div></div>
     <div class="row-actions"><button class="btn small ${have.has(r.v) ? '' : 'primary'}" data-add="${i}" type="button" ${have.has(r.v) ? 'disabled' : ''}>${have.has(r.v) ? '✓ Added' : '+ Add'}</button></div>
-  </li>`).join('');
+  </li>`;
+  el.innerHTML = [
+    known.length ? '<li class="res-lbl">Songs you’ve used before</li>' : '',
+    ...shown.slice(0, known.length).map(row),
+    search.loading ? '<li class="res-lbl"><span class="spinner"></span> Searching YouTube…</li>' : search.error ? `<li class="res-lbl">Search failed: ${esc(search.error)}</li>` : search.items.length ? '<li class="res-lbl">YouTube</li>' : '',
+    ...shown.slice(known.length).map((r, i) => row(r, i + known.length)),
+  ].join('');
 }
 
 function addSong(r) {
@@ -282,9 +378,10 @@ async function fillTitles() {
 
 function renderEditorKeepScroll() {
   const y = window.scrollY;
-  const q = $('#addQ')?.value;
+  const old = $('#addQ'), q = old?.value, focused = !!old && document.activeElement === old;
   renderEditor();
   if (q && $('#addQ')) $('#addQ').value = q;
+  if (focused) $('#addQ')?.focus();
   window.scrollTo(0, y);
 }
 
@@ -304,8 +401,9 @@ async function flush() {
     const saved = await store.savePlaylist({ ...current, t: current.t.trim() || 'Untitled setlist' });
     const isNew = !current.id;
     current.id = saved.id; current.trial = saved.trial;
+    // only the buttons change, so whoever is typing keeps their place
+    if (isNew) { history.replaceState(null, '', '#' + saved.id); $('#tools').innerHTML = toolsHtml(true); }
     setState(saved.trial ? '✓ Saved on this device (trial)' : '✓ Saved for the team', 'ok');
-    if (isNew) { history.replaceState(null, '', '#' + saved.id); renderEditorKeepScroll(); }
     renderList();
   } catch (e) { dirty = true; setState(e.message, 'warn'); }
 }
@@ -325,7 +423,21 @@ $('#authBtn').addEventListener('click', async () => {
   catch (e) { if (e.code !== 'auth/popup-closed-by-user') toast(e.message); }
 });
 window.addEventListener('hashchange', () => open(location.hash.slice(1) || null));
-store.addEventListener('auth', () => { renderWho(); renderList(); if (current) renderEditorKeepScroll(); });
+$('#archiveBox').addEventListener('click', async e => {
+  if (!e.target.closest('#archiveBtn')) return;
+  const n = archivable([...store.playlists.values()]).length;
+  if (!confirm(`Archive ${n} setlist${n === 1 ? '' : 's'} older than ${ARCHIVE_AFTER_MONTHS} months? Nothing is deleted, and you can restore them any time.`)) return;
+  try { await flush(); toast(`Archived ${await store.archiveOld()}`); if (current?.id) open(current.id); }
+  catch (err) { toast(err.message); }
+});
+$('#reportsBox').addEventListener('click', async e => {
+  if (!e.target.closest('[data-act="done"]')) return;
+  const id = e.target.closest('.report').dataset.id;
+  try { await store.deleteReport(id); reports = reports.filter(r => r.id !== id); renderReports(); }
+  catch (err) { toast(err.message); }
+});
+setupReporting({ toast });
+store.addEventListener('auth', () => { renderWho(); renderList(); loadReports(); if (current) renderEditorKeepScroll(); });
 store.addEventListener('change', () => { renderList(); });
 store.addEventListener('error', e => toast(e.detail.message));
 

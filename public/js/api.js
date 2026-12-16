@@ -1,5 +1,7 @@
 // Talking to our server (search, audio stream, key/tempo analysis).
 
+import { API_BASE } from './config.js';
+
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
@@ -8,8 +10,8 @@ const qs = new URLSearchParams(location.search);
 export const accessKey = qs.get('key') || lsGet('st.accessKey') || '';
 if (qs.get('key')) lsSet('st.accessKey', accessKey);
 
-// The server lives next to the pages (same folder), wherever the app is hosted.
-const BASE = new URL('./', location.href);
+// Our server: next to the pages by default, or at API_BASE when the pages are hosted elsewhere.
+const BASE = API_BASE ? new URL(API_BASE.replace(/\/*$/, '/')) : new URL('./', location.href);
 
 export function apiUrl(p, q = {}) {
   const u = new URL(p.replace(/^\//, ''), BASE);

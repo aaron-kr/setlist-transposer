@@ -1,11 +1,10 @@
-// Firebase settings.
-// 1. Firebase console → Add project → Build → Authentication → enable "Google".
-// 2. Build → Firestore Database → Create → paste firestore.rules (from this repo) into Rules.
-// 3. Project settings → Your apps → Web app → copy the config object here.
-// 4. Authentication → Settings → Authorized domains → add the domain you open the app from.
+// Public settings. Everything in this folder is sent to every visitor's browser, so:
+//   - never put email addresses, passwords or private keys here;
+//   - environment variables wouldn't help: a build would only copy their values into this file.
 //
-// While firebaseConfig is null, everything is a TRIAL: setlists and keys are kept in this browser
-// only and deleted after 7 days.
+// firebaseConfig is fine to publish. It says which project to talk to, not who may change it;
+// that is decided by firestore.rules. Set-up steps: README → Firebase.
+// With firebaseConfig = null everything is a trial, kept in each browser for 7 days.
 
 export const firebaseConfig = {
   apiKey: "AIzaSyCXJe7AVvWtJANrFBRDpBWaj7UEREfDEk4",
@@ -16,8 +15,12 @@ export const firebaseConfig = {
   appId: "1:365186454390:web:7a25fd0c0faca459146057"
 };
 
-// Google accounts allowed to save keys and edit playlists. This list only changes what the UI
-// shows; the real lock is the same list in firestore.rules.
-export const LEADER_EMAILS = [
-  // 'you@gmail.com',
-];
+// Where our server (npm start) can be reached. '' = the same address as these pages.
+// When the pages are hosted elsewhere (DreamHost, GitHub Pages), give its https:// address here.
+export const API_BASE = '';
+
+// Shows the Beta badge.
+export const BETA = true;
+
+// Problem reports can be turned into an issue here with one click (leaders only). '' = hide the button.
+export const ISSUES_URL = 'https://github.com/aaron-kr/setlist-transposer/issues';
