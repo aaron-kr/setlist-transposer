@@ -217,7 +217,7 @@ class Store extends EventTarget {
   // ---------- songs ----------
   /** Official song record, with this device's trial changes on top (for non-leaders). */
   song(v) {
-    const off = this.songs.get(v), tri = this.canEdit ? null : this.trialSongs.get(v);
+    const off = this.songs.get(v), tri = this.canEdit && !/^local:/.test(v) ? null : this.trialSongs.get(v);
     if (!off && !tri) return null;
     const s = { ...(off || {}), ...(tri || {}), v, trial: !!tri };
     if (!(s.bpm >= 40 && s.bpm <= 220)) delete s.bpm; // v0.5's 2× button could save any number
@@ -226,7 +226,7 @@ class Store extends EventTarget {
 
   /** Leaders save for everyone; others save a trial copy on this device. */
   async saveSong(v, data) {
-    if (!this.canEdit) {
+    if (!this.canEdit || /^local:/.test(v)) { // files on this device are nobody else's business
       const prev = this.trialSongs.get(v) || {};
       const s = { ...prev, ...data, v, expires: Date.now() + TRIAL_DAYS * DAY };
       for (const k of Object.keys(s)) if (s[k] === undefined) delete s[k];
@@ -278,7 +278,7 @@ class Store extends EventTarget {
     const { fs, db } = this._fb;
     const batch = fs.writeBatch(db), pub = fs.doc(db, 'shared', id);
     batch.set(fs.doc(db, 'playlists', id), { ...doc, updatedAt: fs.serverTimestamp() });
-    if (doc.date) batch.set(pub, { t: doc.t, date: doc.date, until: fs.Timestamp.fromDate(publicUntil(doc.date)), items: doc.items.filter(i => i.v).map(i => ({ v: i.v, t: i.t })) });
+    if (doc.date) batch.set(pub, { t: doc.t, date: doc.date, until: fs.Timestamp.fromDate(publicUntil(doc.date)), items: doc.items.map(i => ({ t: i.t, ...(/^[A-Za-z0-9_-]{11}$/.test(i.v || '') ? { v: i.v } : {}) })) });
     else batch.delete(pub); // without a date there is no end to public viewing, so there is none
     await batch.commit();
     return saved;

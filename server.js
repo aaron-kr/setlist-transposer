@@ -13,7 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { detectKey, detectTempo } from './analyze.js';
+import { detectKey, detectTempo } from './public/js/analyze.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -156,6 +156,21 @@ if (process.env.AUTO_UPDATE === '1') {
   };
   setTimeout(check, 60 * 1000).unref();
   setInterval(check, 24 * 3600 * 1000).unref();
+}
+
+// With AUTO_DEPLOY=1 the server follows the Git branch it was cloned from: after a push (and passing
+// tests, see .github/workflows/deploy.yml) it fetches the new code and stops, and PM2 starts it again.
+if (process.env.AUTO_DEPLOY === '1') {
+  setInterval(async () => {
+    try {
+      await run('git', ['-C', ROOT, 'fetch', '-q']);
+      if ((await runCapture('git', ['-C', ROOT, 'rev-list', '--count', 'HEAD..@{u}'])).trim() === '0') return;
+      await run('git', ['-C', ROOT, 'merge', '--ff-only', '-q', '@{u}']);
+      console.log('New version fetched, restarting');
+      worker.proc?.kill();
+      process.exit(0);
+    } catch (e) { console.error('Automatic update failed (will try again):', e.message); }
+  }, 5 * 60 * 1000).unref();
 }
 
 // Saved recordings: keep the most recently played ones, up to CACHE_MAX_MB (default 2000).

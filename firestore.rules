@@ -67,11 +67,12 @@ service cloud.firestore {
       allow delete: if isLeader();
     }
 
-    // Usual key, tempo and sheet-music link per YouTube video. Document ID = the 11-character video ID.
+    // Usual key, tempo and sheet-music link per recording. Document ID = the 11-character YouTube
+    // video ID, or "drive:" and a Google Drive file ID.
     match /songs/{videoId} {
       allow read: if isTeam();
       allow create, update: if isLeader()
-        && videoId.matches('^[A-Za-z0-9_-]{11}$')
+        && videoId.matches('^([A-Za-z0-9_-]{11}|drive:[A-Za-z0-9_-]{10,80})$')
         && request.resource.data.get('k', 0) is int;
       allow delete: if isLeader();
     }

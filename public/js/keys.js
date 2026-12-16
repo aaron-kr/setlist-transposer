@@ -66,6 +66,16 @@ export function itemShift(item, song) {
   if (item?.p !== undefined) return song?.o != null ? nearestShift(song.o, item.p) : 0;
   return song?.k ?? 0;
 }
+/**
+ * The song's original key. The starred key in a setlist says it outright, because the chosen video may
+ * already be in another key. Otherwise the recording is taken to be the original.
+ */
+export const originalKey = (item, song) => item?.star || (song?.o != null ? keyName(song.o, song.m) : '');
+/** What to write as (*B) in a message: only worth saying when the team plays in another key. */
+export function starFor(item, song) {
+  const orig = originalKey(item, song);
+  return orig && orig !== itemKey(item, song) ? orig : '';
+}
 /** Name of the key a setlist item is played in, or '' if unknown. */
 export function itemKey(item, song) {
   if (song?.o != null) return keyName(song.o + itemShift(item, song), song.m);

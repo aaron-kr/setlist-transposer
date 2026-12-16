@@ -1,11 +1,14 @@
 // Setlist Transposer: player page.
 //   index.html                 search + setlists + saved keys
 //   index.html?setlist=ID      one setlist (like a YouTube playlist page); plays straight through
+//   index.html?own             anyone: transpose files from this device, without passcode or server
 import { store } from './store.js';
 import { SyncPlayer, loadYouTubeApi } from './player.js';
 import { Practice } from './practice.js';
-import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtTime, safeUrl, esc, videoIdFrom, itemShift, itemKey } from './keys.js';
-import { apiGet, streamUrl, warm, analyze, setlistUrl } from './api.js';
+import { KEYS, keyName, fmtShift, clampK, nearestShift, capoHints, keyLabel, playKey, fmtTime, safeUrl, esc, videoIdFrom, itemShift, itemKey, originalKey, parseKey } from './keys.js';
+import { warm, serverStatus, setlistUrl } from './api.js';
+import { isYouTube, trackUrl, analyzeTrack as analyze, addLocalFile } from './tracks.js';
+import { searchYouTube, videoInfo } from './youtube.js';
 import { groupSetlists } from './setlists.js';
 import { setupReporting } from './report.js';
 import { setupGate } from './gate.js';
@@ -15,7 +18,7 @@ const lsGet = k => { try { return localStorage.getItem(k); } catch { return null
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
 const SETLIST_ID = new URLSearchParams(location.search).get('setlist');
-const PAGE = SETLIST_ID ? 'setlist' : 'main';
+const PAGE = new URLSearchParams(location.search).has('own') ? 'own' : SETLIST_ID ? 'setlist' : 'main';
 document.body.dataset.page = PAGE;
 
 // ---------- state ----------
@@ -29,7 +32,7 @@ const state = {
 };
 
 const player = new SyncPlayer({
-  mount: $('#yt'), audio: $('#audio'), streamUrl,
+  mount: $('#yt'), audio: $('#audio'), trackUrl, isVideo: isYouTube,
   workletUrl: new URL('./pitch-worklet.js', import.meta.url).href,
 });
 player.setVolume(Number(lsGet('st.vol') ?? 1));
@@ -60,13 +63,13 @@ function playAt(i) {
   editOrig(false);
   practice.reset();
   analyseSong(it.v);
-  if (!state.k) warm(it.v);
+  if (!state.k && isYouTube(it.v)) warm(it.v);
   player.load(it.v, state.k).catch(e => toast(e.message || 'Could not load the player'));
   $('#videoPh').hidden = true;
   setSaveState('');
   renderNow(); markCurrent();
   const n = state.queue[i + 1] || (state.loop === 'all' ? state.queue[0] : null);
-  if (n && (n.k || store.song(n.v)?.k || player.audioOnly)) warm(n.v);
+  if (n && (n.k || store.song(n.v)?.k || player.audioOnly) && isYouTube(n.v)) warm(n.v);
 }
 function next(manual = true) {
   if (!state.queue.length) return;
@@ -196,7 +199,10 @@ function renderNow() {
   $('#nowTitle').textContent = c.t || 'Loading…';
   const pl = curPlaylist();
   $('#nowSub').textContent = [c.ch, pl ? `${pl.t} · ${state.qi + 1}/${state.queue.length}` : ''].filter(Boolean).join(' · ');
-  $('#audioThumb').src = `https://i.ytimg.com/vi/${c.v}/hqdefault.jpg`;
+  $('#audioThumb').src = isYouTube(c.v) ? `https://i.ytimg.com/vi/${c.v}/hqdefault.jpg` : 'icon.svg';
+  $('#audioCover span').textContent = isYouTube(c.v) ? 'Audio only' : 'Recording (no video)';
+  $('#audioOnlyBtn').hidden = !isYouTube(c.v);
+  $('#addBtn').hidden = PAGE === 'own';
   renderKey(); renderSheet(); renderPractice(); renderMedia();
 }
 function renderKey() {
@@ -226,7 +232,7 @@ function renderKey() {
   renderMedia();
 }
 function renderSheet() {
-  const row = $('#sheetRow'), canEdit = !!state.cur;
+  const row = $('#sheetRow'), canEdit = !!state.cur && PAGE !== 'own';
   if (state.sheet) {
     row.innerHTML = `<a class="sheet-link" href="${esc(state.sheet)}" target="_blank" rel="noopener noreferrer">📄 Sheet music <span class="muted">(opens ${esc(new URL(state.sheet).hostname.replace(/^www\./, ''))})</span> ↗</a>`
       + (canEdit ? ' <button id="sheetEdit" class="pencil" type="button" title="Change sheet music link">✎</button>' : '');
@@ -254,7 +260,7 @@ function renderMedia() {
     title: state.cur.t || 'Song',
     artist: state.k || state.o != null ? `Key ${playKey(state.o, state.m, state.k)}` : (state.cur.ch || ''),
     album: curPlaylist()?.t || '',
-    artwork: [{ src: `https://i.ytimg.com/vi/${state.cur.v}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }],
+    artwork: isYouTube(state.cur.v) ? [{ src: `https://i.ytimg.com/vi/${state.cur.v}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }] : [],
   });
 }
 
@@ -393,6 +399,7 @@ document.addEventListener('keydown', e => {
 
 // ---------- routing (main page) ----------
 function parseRoute() {
+  if (PAGE === 'own') return { name: 'own' };
   if (PAGE === 'setlist') return { name: 'setlist', id: SETLIST_ID };
   const h = location.hash.replace(/^#\/?/, '');
   const [name, ...rest] = h.split('/');
@@ -415,7 +422,7 @@ function onRoute() {
   }
   renderPanel();
 }
-window.addEventListener('hashchange', () => { if (store.access === 'team') onRoute(); });
+window.addEventListener('hashchange', () => { if (PAGE === 'own' || store.access === 'team') onRoute(); });
 
 $('#searchForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -428,8 +435,8 @@ $('#searchForm').addEventListener('submit', e => {
 });
 async function fillTitle(v) {
   try {
-    const j = await apiGet('/api/info', { v });
-    if (state.cur?.v === v && !state.cur.t) { state.cur.t = j.title || ''; state.cur.ch = j.channel; renderNow(); }
+    const j = await videoInfo(v);
+    if (state.cur?.v === v && !state.cur.t) { state.cur.t = j.t; state.cur.ch = j.ch; renderNow(); }
   } catch {}
 }
 async function runSearch(q, force = false) {
@@ -437,16 +444,16 @@ async function runSearch(q, force = false) {
   state.search = { q, items: [], loading: true, error: null };
   renderPanel();
   try {
-    const j = await apiGet('/api/search', { q });
+    const items = await searchYouTube(q);
     if (state.search.q !== q) return;
-    state.search.items = j.items.map(i => ({ v: i.id, t: i.title, ch: i.channel, d: i.duration, views: i.views }));
+    state.search.items = items;
   } catch (e) { if (state.search.q === q) state.search.error = e.message; }
   if (state.search.q === q) { state.search.loading = false; renderPanel(); }
 }
 
 // ---------- panel ----------
 const panel = $('#panel');
-const thumb = (v, extra = '') => `<div class="thumb"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(v)}/mqdefault.jpg" alt="">${extra}</div>`;
+const thumb = (v, extra = '') => !isYouTube(v) ? `<div class="thumb no-video">${v ? '🎧 Recording' : 'No video'}${extra}</div>` : `<div class="thumb"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(v)}/mqdefault.jpg" alt="">${extra}</div>`;
 const fmtViews = n => !n ? '' : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M views` : n >= 1e3 ? `${Math.round(n / 1e3)}K views` : `${n} views`;
 const fmtDate = d => { if (!d) return ''; const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }); };
 const ts = t => typeof t === 'number' ? t : t?.toMillis?.() || 0;
@@ -472,6 +479,7 @@ function renderPanel() {
   if (r.name === 'search') return renderSearch();
   if (r.name === 'setlist') return renderSetlist(r.id);
   if (r.name === 'archive') return renderArchive();
+  if (r.name === 'own') return renderOwn();
   renderHome();
 }
 
@@ -519,7 +527,7 @@ function renderHome() {
     ${recent.length ? `<h3 class="year">Past weeks</h3>${recent.map(pastRow).join('')}` : ''}
     ${earlier.length ? `<details class="earlier"><summary>Earlier (${earlier.length})</summary>${earlier.map(pastRow).join('')}</details>` : ''}
     ${pls.archived.length ? `<a class="back" href="#/archive">Archive (${pls.archived.length}) →</a>` : ''}
-    <h2>Saved keys</h2>
+    <h2>Saved keys <a class="btn small ghost" href="?own">🎧 Use my own files</a></h2>
     ${songs.length ? `<ul class="list">${songs.map((s, i) => songRow({ v: s.v, t: s.t, ch: s.ch }, i)).join('')}</ul>` : '<p class="empty">Keys you set are remembered here.</p>'}`;
   panel.onclick = e => {
     if (e.target.closest('[data-act="signin"]')) return signIn();
@@ -545,6 +553,32 @@ function renderSearch() {
     if (e.target.closest('[data-act="add"]')) return openAddDialog(it);
     playQueue([it], 0);
   };
+}
+
+// ---------- your own files (?own): nothing is uploaded ----------
+const own = [];
+function addOwn(files) {
+  const add = [...files].filter(f => /^(audio|video)\//.test(f.type) || /\.(mp3|m4a|wav|flac|ogg|opus|aac|mp4|webm)$/i.test(f.name)).map(addLocalFile).filter(x => !own.some(o => o.v === x.v));
+  if (!add.length) return toast('Please choose sound files, such as MP3, M4A or WAV');
+  const first = !own.length;
+  own.push(...add);
+  if (first) playQueue(own, 0, { type: 'own' });
+  else state.queue.push(...add.map((x, i) => ({ ...x, idx: own.length - add.length + i })));
+  renderPanel();
+}
+function renderOwn() {
+  panel.innerHTML = `<a class="back" href="./">← Home</a>
+    <h2>Your own songs</h2>
+    <label class="drop" id="drop"><b>Choose songs from this device</b><span class="muted small">or drop them here. MP3, M4A, WAV…</span>
+      <input id="ownFiles" type="file" accept="audio/*,video/mp4" multiple></label>
+    <p class="note">🔒 Your songs stay on this device. They are never uploaded: your browser detects the key and changes it by itself.</p>
+    ${own.length ? `<ul class="list">${own.map((s, i) => songRow(s, i)).join('')}</ul>` : ''}`;
+  $('#ownFiles').addEventListener('change', e => addOwn(e.target.files));
+  panel.onclick = e => { const row = e.target.closest('.row'); if (row) playQueue(own, Number(row.dataset.i), { type: 'own' }); };
+}
+if (PAGE === 'own') {
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => { e.preventDefault(); addOwn(e.dataTransfer.files); });
 }
 
 function renderSetlist(id) {
@@ -575,11 +609,12 @@ function renderSetlist(id) {
       const isCur = state.source?.id === id && state.queue[state.qi]?.idx === i;
       return `<li class="sl-row${isCur ? ' current' : ''}" data-i="${i}" tabindex="0">
         <span class="sl-num">${i + 1}</span>
-        ${it.v ? thumb(it.v) : '<div class="thumb no-video">No video</div>'}
+        ${thumb(it.v)}
         <div class="sl-main">
           <div class="row-title">${esc(it.t || song.t || it.v)}</div>
           <div class="sl-facts">
-            <span class="fact"><span class="fact-lbl">Orig</span> ${esc(song.o != null ? keyName(song.o, song.m) : '–')}</span>
+            <span class="fact"><span class="fact-lbl">Orig</span> ${esc(originalKey(it, song) || '–')}</span>
+            ${it.star && song.o != null && parseKey(it.star) !== song.o ? `<span class="fact" title="The key of the linked recording"><span class="fact-lbl">Recording</span> ${esc(keyName(song.o, song.m))}</span>` : ''}
             <span class="fact key"><span class="fact-lbl">Play</span> ${esc(key || (k ? fmtShift(k) : '–'))}</span>
             ${k ? `<span class="fact"><span class="fact-lbl">Shift</span> ${fmtShift(k)}</span>` : ''}
             <span class="fact"><span class="fact-lbl">BPM</span> ${song.bpm ? Math.round(song.bpm) : '–'}</span>
@@ -596,7 +631,7 @@ function renderSetlist(id) {
     if (act === 'playall') return playQueue(p.items, 0, { type: 'playlist', id });
     if (act === 'share') return share(p);
     const row = e.target.closest('.sl-row');
-    if (row && !p.items[row.dataset.i].v) return toast('This song has no YouTube video to play');
+    if (row && !p.items[row.dataset.i].v) return toast('This song has nothing to play yet');
     if (row) playQueue(p.items, Number(row.dataset.i), { type: 'playlist', id });
   };
   // fill in keys/tempos we don't know yet (server caches; leaders' results are saved)
@@ -706,16 +741,12 @@ function toast(msg) {
 async function checkServer() {
   const b = $('#banner');
   try {
-    const j = await apiGet('/api/status');
-    const msgs = [];
-    if (!j.ytdlp) msgs.push('yt-dlp is missing on the server: search and transposing won’t work (run npm run setup).');
-    else if (!j.ffmpeg) msgs.push('ffmpeg is missing on the server: key/tempo detection won’t work (run npm run setup).');
-    if (j.keyRequired && !j.authorized) msgs.push('This server needs an access key. Open the full link you were sent.');
+    const j = await serverStatus(), msgs = [];
+    if (!j.ytdlp) msgs.push('yt-dlp is missing on the server: YouTube videos can’t be transposed (run npm run setup).');
+    else if (!j.ffmpeg) msgs.push('ffmpeg is missing on the server: key and tempo detection won’t work for YouTube videos (run npm run setup).');
+    if (j.keyRequired && !j.authorized) msgs.push('The server key is missing or wrong (Admin → Team access).');
     if (msgs.length) { b.textContent = msgs.join(' '); b.hidden = false; }
-  } catch {
-    b.textContent = 'Can’t reach the transposing server. Videos still play, but only in their original key.';
-    b.hidden = false;
-  }
+  } catch {} // no server is fine: the player says so when a song actually needs it
 }
 
 // ---------- start ----------
@@ -725,5 +756,6 @@ renderLoop();
 if (lsGet('st.audioOnly')) player.audioOnly = true;
 renderAudioOnly();
 if (PAGE === 'setlist') $('#videoPhText').innerHTML = 'Tap ▶ Play all, or any song in the setlist.';
-setupGate({ setlistId: SETLIST_ID, signIn, onOpen: () => { onRoute(); checkServer(); } });
-store.init().then(() => { renderAuth(); if (store.access === 'team') onRoute(); });
+if (PAGE === 'own') { $('#videoPhText').textContent = 'Choose a song from this device to hear it in any key.'; document.title = 'Transpose your own songs'; onRoute(); }
+else setupGate({ setlistId: SETLIST_ID, signIn, onOpen: () => { onRoute(); checkServer(); } });
+store.init().then(() => { if (PAGE === 'own') return; renderAuth(); if (store.access === 'team') onRoute(); });

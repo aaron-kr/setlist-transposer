@@ -42,7 +42,7 @@ Also update `README.md` when setup, commands or behaviour change.
   streams fine); `--js-runtimes node` makes lookups 7-9 s but is needed for yt-dlp's own
   *downloads* (403 without). So the server saves songs itself from the looked-up URL in
   1 MB range requests (`downloadViaUrl`), with yt-dlp + node runtime as the fallback.
-- `analyze.js` + `/api/analyze`: key detection (spectral peaks → tuning-corrected chroma →
+- `public/js/analyze.js` + `/api/analyze`: key detection (spectral peaks → tuning-corrected chroma →
   Temperley major/minor profiles). Cached in `cache/analysis/ID.json`; bump `ANALYSIS_VERSION`
   in server.js when the algorithm changes. `npm run test:keydetect` checks it on real songs.
 - Firestore `songs/{id}`: `k` shift, `o` original 0-11, `m` minor, `oa` auto-detected, `oc` confidence.
@@ -65,6 +65,12 @@ Also update `README.md` when setup, commands or behaviour change.
   Outsiders can only get `shared/{id}` (titles + videos) until its `until` time. `savePlaylist` keeps `shared` in step. `reports`: anyone creates, leaders read. Run `npm run test:firebase` after any change, and
   tell the owner to paste the new rules into the console.
 - `setlists.js`: next / past / archived grouping, local dates. `report.js`: Beta badge and report dialog.
+- **No server is the normal case** (GitHub Pages). Only changing the key of, or analysing, a YouTube video needs `server.js`;
+  everything else must work when `serverUp()` is false.
+- `tracks.js`: a track ID is a YouTube ID, `drive:<file id>` or `local:<name>`. Drive and local files are analysed
+  (`analyze-worker.js`) and transposed in the browser. Never upload a `local:` file or save it to Firestore.
+- `youtube.js`: search, titles and playlists through the official API, with our server as the fallback.
+- `.github/workflows/deploy.yml`: push → tests → Pages + `live` branch (servers follow it, `AUTO_DEPLOY`).
 - `gate.js`: welcome/passcode screen; the app behind it starts when `store.access` becomes `team`.
 - Setlist items: `k` shift, or `p` key to play in until the original key is known (`itemShift`, `itemKey`). `v` can be
   missing (no YouTube video), so never assume it. `parseKakao`/`toKakao` must round-trip the team's message exactly.
@@ -77,7 +83,7 @@ Also update `README.md` when setup, commands or behaviour change.
 ## Gotchas
 
 - **Nothing private may go into `shared/{id}`**: no keys, notes or sheet music links.
-- `test:e2e` and `test:firebase` both run on the local emulators; `?emulator=1` sticks for the browser session.
+- `test:e2e`, `test:firebase` and `test:serverless` run on the local emulators; `?emulator=1` sticks for the browser session.
 - **Never put an email address in `public/`, the rules, the docs or any publicly readable Firestore document.**
 - The page updates first and saves in the background. Don't make the UI wait for a save or for focus to leave.
 - Use `localDate()`, never `toISOString().slice(0, 10)`, for calendar dates: in Korea that is yesterday until 9 am.

@@ -390,3 +390,36 @@ DreamHost VPS.
 4. The daily update could have stopped retrying after a half-finished download. Found on re-reading.
 5. **Not verified:** the real VPS (YouTube may block it), PM2 and the proxy there, anonymous sign-in on the real
    project, KakaoTalk's built-in browser, and real phones.
+
+## Milestone 8: no server needed, own files, official YouTube search, push to publish — 2026-12-16
+
+**Tool(s) used:** Claude Code (Opus 5.5) in VS Code, headless Chrome, Firebase emulators, Google's API documentation.
+
+**What I asked for:** What the star means: the original key of the original recording. Why not the official YouTube API, and
+why not do the analysis and pitch change in the user's own browser? Could people use their own files without us storing
+them? Above all, less work for me: serverless if possible, and push to publish instead of uploading to a VPS.
+
+**What I kept as-is:** The player, setlists, passcode, KakaoTalk format. The server still works, but is now optional.
+
+**What I changed or rejected, and why:**
+- **The star is the original key.** It is shown as "Orig" next to the recording's own key, because the video I pick may already
+  be in our key. The KakaoTalk message adds the star by itself when we play in another key.
+- **Google Drive recordings play in any key with no server.** The browser fetches, analyses and transposes them. This
+  replaces my download, change key, upload, share routine: one original file covers every key.
+- **`/?own`: files from your own device,** open to anyone. Nothing is uploaded; a test checks that.
+- **Search, titles and playlists use YouTube's official API,** with our server as the fallback. The API never provides
+  sound, so it can't replace yt-dlp for changing the key of a video.
+- **A push runs the tests and publishes to GitHub Pages.** A self-hosted server, if there is one, updates itself from a
+  branch that only moves when the tests pass.
+- **Capturing the sound of the browser tab was considered and not built.** Browsers ask for permission every time, and it
+  isn't available in all the most used browsers.
+
+**Something the AI got wrong that I had to catch:**
+1. **It recommended a VPS when most of this could be serverless.** The pitch change was already in the browser since milestone 3,
+   and the key detection was plain JavaScript that could have moved there at any time. It took my question to get there.
+2. Its check for the server gave up after 8 seconds and then treated the server as gone for a minute. Suspected cause of
+   two failed test runs; not seen again in three rounds after the change.
+3. Two of its tests depended on lucky timing and failed now and then. Rewritten.
+4. **Not verified:** Google's real Drive and YouTube answers (both APIs are still off in my project; only their permission for
+   other websites was checked), the GitHub workflow (it runs only after a push), real phones, and the server's
+   self-update.

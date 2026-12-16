@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { detectTempo } from '../analyze.js';
+import { detectTempo } from '../public/js/analyze.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = ['ffmpeg.exe', 'ffmpeg'].map(n => path.join(ROOT, 'bin', n)).find(fs.existsSync) || 'ffmpeg';

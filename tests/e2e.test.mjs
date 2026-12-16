@@ -9,7 +9,8 @@ import { launch, sleep, seed, PASSCODE } from './browser.mjs';
 const OUT = process.argv[2] || os.tmpdir();
 let fails = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) fails++; };
-const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, '— ' + e.message.split('\n')[0]); } };
+const pageState = `JSON.stringify({ chip: document.querySelector('#chip')?.textContent, title: document.querySelector('#nowTitle')?.textContent, panel: document.querySelector('#panel')?.textContent.replace(/\\s+/g, ' ').slice(0, 120), audio: [document.querySelector('#audio')?.paused, document.querySelector('#audio')?.currentTime, document.querySelector('#audio')?.readyState], mode: document.querySelector('#audioOnlyBtn')?.getAttribute('aria-pressed'), yt: window.YT?.get?.(document.querySelector('.video-wrap iframe')?.id)?.getPlayerState?.() })`;
+const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, '— ' + e.message.split('\n')[0] + ' ' + await b.evaluate(pageState).catch(() => '')); } };
 // band.test points at this PC but, unlike localhost, counts as an ordinary http address (like a LAN IP)
 await seed('settings/team', { code: { stringValue: PASSCODE.replace(/ /g, '') } });
 const b = await launch({ chromeArgs: ['--host-resolver-rules=MAP band.test 127.0.0.1', '--disable-features=BackForwardCache'] });
@@ -32,7 +33,7 @@ try {
       await b.evaluate(`(() => { document.querySelector('#addQ').value = 'https://youtu.be/${v}'; document.querySelector('#addForm').requestSubmit(); })()`);
       await sleep(400);
     }
-    await b.waitFor(`document.querySelectorAll('.ed-item select[data-f=key]').length === 2`, 'detected keys in admin', 60000);
+    await b.waitFor(`[...document.querySelectorAll('.ed-item')].filter(li => /Recording\\s*[A-G]/.test(li.textContent)).length === 2`, 'detected keys in admin', 60000);
     await b.waitFor(`/^#(?!new)/.test(location.hash)`, 'autosave');
     check('admin: songs added, keys detected', true, await b.evaluate(`[...document.querySelectorAll('.ed-item')].map(li => li.querySelector('[data-f=t]').value + ' ' + li.querySelector('.fact').textContent.trim()).join(' | ')`));
     // play song 1 in A (from G: +2); the shift must show at once, with the menu still focused
@@ -87,10 +88,10 @@ try {
     check('tempo shown', /^\d+$/.test(await text('#bpmVal')), `(${await text('#bpmVal')} BPM)`);
     await b.click('#setA'); await sleep(4000); await b.click('#setB');
     const ab = await text('#abTimes');
-    const a0 = await b.evaluate(`document.querySelector('#audio').currentTime`);
-    await sleep(2500);
-    const a1 = await b.evaluate(`document.querySelector('#audio').currentTime`);
-    check('A–B loop jumps back', a1 < a0 && await b.evaluate(`!document.querySelector('#audio').paused`), `(${ab}; ${a0.toFixed(1)} s → ${a1.toFixed(1)} s)`);
+    // watch longer than one round: it must never run past B, and must go back at least once
+    const seen = await b.evaluate(`(async () => { const a = document.querySelector('#audio'), t = []; for (let i = 0; i < 120; i++) { t.push(a.currentTime); await new Promise(r => setTimeout(r, 50)); } return { max: Math.max(...t), back: t.some((x, i) => i && x < t[i - 1] - 1) }; })()`);
+    const end = ab.match(/– (\d+):(\d+)/), bAt = +end[1] * 60 + +end[2] + 1;
+    check('A–B loop jumps back', seen.back && seen.max < bAt + 0.5 && await b.evaluate(`!document.querySelector('#audio').paused`), `(${ab}; latest ${seen.max.toFixed(1)} s)`);
     await b.click('#countIn'); await sleep(900);
     check('count-in pauses the song', await b.evaluate(`document.querySelector('#audio').paused && !document.querySelector('#countBadge').hidden`));
     await b.waitFor(`!document.querySelector('#audio').paused && document.querySelector('#countBadge').hidden`, 'playback after count-in', 10000);

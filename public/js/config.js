@@ -15,6 +15,10 @@ export const firebaseConfig = {
   appId: "1:365186454390:web:7a25fd0c0faca459146057"
 };
 
+// Used for YouTube search and Google Drive recordings. Switch both APIs on: README → Google APIs.
+// Like the Firebase key it is visible to everyone, so limit it to your own addresses there.
+export const GOOGLE_API_KEY = firebaseConfig?.apiKey || '';
+
 // Where our server (npm start) can be reached. '' = the same address as these pages.
 // When the pages are hosted elsewhere (DreamHost, GitHub Pages), give its https:// address here.
 export const API_BASE = '';

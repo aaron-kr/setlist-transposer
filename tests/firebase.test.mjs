@@ -88,10 +88,11 @@ try {
     await b.join();
     await b.waitFor(`!!document.querySelector('#fTitle')`, 'editor');
     await b.evaluate(`(() => { const t = document.querySelector('#fTitle'); t.focus(); t.value = 'Sunday'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#addQ').value = 'https://youtu.be/XtwIT8JjddM'; document.querySelector('#addForm').requestSubmit(); })()`);
-    await b.waitFor(`document.querySelector('[data-f=key]')`, 'detected key', 60000);
+    await b.waitFor(`/Recording\\s*G/.test(document.querySelector('.ed-item')?.textContent || '')`, 'detected key', 60000);
     await b.evaluate(`(() => { const s = document.querySelector('[data-f=key]'); s.value = '9'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await sleep(1200);
-    await b.evaluate(`testSignIn('stranger@example.com').then(() => 1)`); await sleep(800);
+    await b.evaluate(`testSignIn('stranger@example.com').then(() => 1)`);
+    await b.waitFor(`document.querySelector('#trialNote').textContent.includes('isn’t on the leader list')`, 'stranger signed in');
     check('a stranger who signs in stays on trial', (await b.evaluate(`document.querySelector('#trialNote').textContent`)).includes('isn’t on the leader list'));
     await b.evaluate(`testSignIn('${LEADER}').then(() => 1)`);
     await b.waitFor(`document.querySelector('#who').textContent.includes('leader') && document.querySelector('[data-tool=promote]')`, 'leader recognised');

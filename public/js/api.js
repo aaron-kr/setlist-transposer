@@ -23,6 +23,22 @@ export function setServer({ url, key } = {}) {
   try { const u = new URL(url.replace(/\/*$/, '/')); if (/^https?:$/.test(u.protocol)) BASE = u; } catch {}
 }
 
+/** Is our server there? Asked once; if it didn't answer, asked again the next time it matters. */
+let up = null, askedAt = 0, askedFor = '';
+export function serverUp() {
+  if (!up || askedFor !== BASE.href || (up.failed && Date.now() - askedAt > 3000)) {
+    askedAt = Date.now(); askedFor = BASE.href;
+    const p = serverStatus().then(() => true, () => { p.failed = true; return false; });
+    up = p;
+  }
+  return up;
+}
+export async function serverStatus() {
+  const r = await fetch(apiUrl('/api/status'), { signal: AbortSignal.timeout(20000) });
+  if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) throw new Error('no server');
+  return r.json();
+}
+
 export function apiUrl(p, q = {}) {
   const u = new URL(p.replace(/^\//, ''), BASE);
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);

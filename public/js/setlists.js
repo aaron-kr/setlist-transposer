@@ -84,7 +84,8 @@ export function toKakao(pl, keyOf, appUrl) {
   const d = /^\d{4}-(\d\d)-(\d\d)$/.exec(pl.date || '');
   const head = [d ? `${+d[1]}/${+d[2]}` : '', pl.t].filter(Boolean).join(' ');
   const songs = pl.items.map((it, i) => {
-    const key = keyOf(it), video = it.v ? `https://youtu.be/${it.v}` : it.link;
+    const key = keyOf(it), file = /^drive:(.+)/.exec(it.v || '')?.[1];
+    const video = it.link || (file ? `https://drive.google.com/file/d/${file}/view` : it.v && `https://youtu.be/${it.v}`);
     return [`${i + 1}. ${it.t}${key ? ` [${key}]` : ''}${it.star ? `(*${it.star})` : ''}${video ? `\n${video}` : ''}`, it.sheet].filter(Boolean).join('\n\n');
   });
   return [head, appUrl && `▶ ${appUrl}`, ...songs].filter(Boolean).join('\n\n');

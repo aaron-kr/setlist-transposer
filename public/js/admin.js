@@ -2,8 +2,10 @@
 // Leaders (signed in, on the leader list) edit the team's setlists in Firestore. Everyone else
 // can make trial setlists that live on this device for 7 days.
 import { store } from './store.js';
-import { KEYS, keyName, fmtShift, nearestShift, safeUrl, esc, videoIdFrom, fmtTime, parseKey, itemShift, itemKey } from './keys.js';
-import { apiGet, analyze, setlistUrl } from './api.js';
+import { KEYS, keyName, fmtShift, nearestShift, safeUrl, esc, videoIdFrom, fmtTime, parseKey, itemShift, itemKey, starFor } from './keys.js';
+import { apiGet, setlistUrl } from './api.js';
+import { isYouTube, driveTrack, driveTitle, analyzeTrack as analyze } from './tracks.js';
+import { searchYouTube as findVideos, videoInfo, playlistItems } from './youtube.js';
 import { groupSetlists, nextSunday, archivable, ARCHIVE_AFTER_MONTHS, parseKakao, toKakao } from './setlists.js';
 import { setupGate } from './gate.js';
 import { setupReporting } from './report.js';
@@ -114,22 +116,23 @@ async function importKakao(text) {
   if (!current.items.length) { if (p.t) current.t = p.t; if (p.date) current.date = p.date; }
   toast(`Adding ${p.songs.length} songs…`);
   const target = current;
+  let unopened = 0;
   const items = await Promise.all(p.songs.map(async s => {
     const links = await Promise.all(s.links.filter(l => safeUrl(l)).map(async l => {
-      if (videoIdFrom(l)) return { l, v: videoIdFrom(l) };
-      try { return { l, v: videoIdFrom((await apiGet('/api/expand', { u: l })).url) }; } catch { return { l, v: null }; }
+      let u = l;
+      if (!videoIdFrom(l) && !/(google|youtube)\.com/.test(l)) { try { u = (await apiGet('/api/expand', { u: l })).url; } catch { unopened++; } }
+      return { l, v: videoIdFrom(u), rec: driveTrack(u) };
     }));
-    const v = links.find(x => x.v)?.v, rest = links.filter(x => !x.v).map(x => x.l);
+    const yt = links.find(x => x.v)?.v, others = links.filter(x => !x.v), rest = others.map(x => x.l);
     // YouTube first, sheet music last. Without a YouTube link, the first of two is a recording.
-    const link = !v && rest.length > 1 ? rest[0] : undefined, sheet = rest.length > (link ? 1 : 0) ? rest.at(-1) : undefined;
+    const link = !yt && rest.length > 1 ? rest[0] : undefined, v = yt || (link && others[0].rec), sheet = rest.length > (link ? 1 : 0) ? rest.at(-1) : undefined;
     const key = parseKey(s.key);
     return { ...(v ? { v } : {}), t: s.t, ...(key != null ? { p: key } : {}), ...(s.star ? { star: s.star } : {}), ...(link ? { link } : {}), ...(sheet ? { sheet } : {}) };
   }));
   if (current !== target) return toast('Another setlist was opened, so nothing was added');
   current.items.push(...items);
   changed(); renderEditorKeepScroll();
-  const none = items.filter(i => !i.v).length;
-  toast(`Added ${items.length} songs${none ? `. ${none} without a YouTube video` : ''}`);
+  toast(unopened ? `Added ${items.length} songs, but ${unopened} short links couldn’t be opened without our server. Please paste the full links.` : `Added ${items.length} songs`);
 }
 
 // ---------- editor ----------
@@ -172,7 +175,7 @@ function renderEditor() {
     <section class="ed-add">
       <h3>Add songs <button class="btn small ghost" id="kakaoBtn" type="button">Paste a KakaoTalk setlist</button></h3>
       <form id="addForm" class="search wide" role="search">
-        <input id="addQ" type="search" placeholder="Search YouTube, or paste YouTube links / a playlist link" autocomplete="off">
+        <input id="addQ" type="search" placeholder="Search YouTube, or paste YouTube or Google Drive links" autocomplete="off">
         <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
       </form>
       <ul id="results" class="list"></ul>
@@ -198,7 +201,7 @@ async function useTool(tool) {
     try { await navigator.clipboard.writeText(setlistUrl(current.id)); toast(current.trial ? 'Copied (trial: works on this device only)' : 'Link copied'); }
     catch { prompt('Copy this link:', setlistUrl(current.id)); }
   } else if (tool === 'kakao') {
-    const msg = toKakao(current, it => itemKey(it, songOf(it)), current.trial ? '' : setlistUrl(current.id));
+    const msg = toKakao({ ...current, items: current.items.map(it => ({ ...it, star: starFor(it, songOf(it)) })) }, it => itemKey(it, songOf(it)), current.trial ? '' : setlistUrl(current.id));
     try { await navigator.clipboard.writeText(msg); toast(`Copied (${msg.length} characters). Paste it into KakaoTalk`); }
     catch { prompt('Copy this message:', msg); }
   } else if (tool === 'promote') {
@@ -236,17 +239,17 @@ function itemRow(it, i, editable) {
   return `<li class="ed-item" data-i="${i}" ${editable ? 'draggable="true"' : ''}>
     <span class="ed-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
     <span class="sl-num">${i + 1}</span>
-    ${it.v ? `<img class="ed-thumb" src="https://i.ytimg.com/vi/${esc(it.v)}/mqdefault.jpg" alt="" loading="lazy">` : '<div class="ed-thumb no-video">No video</div>'}
+    ${isYouTube(it.v) ? `<img class="ed-thumb" src="https://i.ytimg.com/vi/${esc(it.v)}/mqdefault.jpg" alt="" loading="lazy">` : `<div class="ed-thumb no-video">${it.v ? '🎧 Recording' : 'No video'}</div>`}
     <div class="ed-main">
       <input data-f="t" value="${esc(it.t || song.t || '')}" placeholder="Title" ${ro}>
       <div class="ed-row">
-        <span class="fact"><span class="fact-lbl">Orig</span> ${o != null ? esc(keyName(o, m)) : !it.v ? '–' : a?.failed ? '? <span title="Could not detect the key. Set the shift by hand.">(not detected)</span>' : '<span class="spinner"></span>'}</span>
+        <label class="fact" title="The song’s original key. Change it if this recording is already in another key"><span class="fact-lbl">Orig</span> <select data-f="star" ${ro}><option value="">${o != null ? esc(keyName(o, m)) : '–'}</option>${[...KEYS, ...KEYS.map(n => n + 'm')].map(n => `<option ${it.star === n ? 'selected' : ''}>${n}</option>`).join('')}${it.star && parseKey(it.star) != null && !/^(C|Db|D|Eb|E|F|F#|G|Ab|A|Bb|B)m?$/.test(it.star) ? `<option selected>${esc(it.star)}</option>` : ''}</select></label>
+        <span class="fact"><span class="fact-lbl">Recording</span> ${o != null ? esc(keyName(o, m)) : !it.v ? '–' : a?.failed ? '? <span title="Could not detect the key. Set the shift by hand.">(not detected)</span>' : '<span class="spinner"></span>'}</span>
         <label class="fact key"><span class="fact-lbl">Play in</span> ${keySel}</label>
         <span class="fact"><span class="fact-lbl">Shift</span> <span class="f-shift">${o == null && it.k === undefined ? '–' : fmtShift(k)}</span></span>
-        ${it.star ? `<span class="fact" title="The key marked with * in the KakaoTalk message">*${esc(it.star)}</span>` : ''}
         <span class="fact"><span class="fact-lbl">BPM</span> ${bpm ? Math.round(bpm) : (o == null && it.v && !a?.failed ? '…' : '–')}</span>
       </div>
-      ${it.v ? '' : `<div class="ed-row"><input data-f="yt" class="ed-sheet" placeholder="Paste a YouTube link to play this song in the app" ${ro} inputmode="url">${safeUrl(it.link) ? `<a class="btn small" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">🎧 Recording ↗</a>` : ''}</div>`}
+      ${it.v ? '' : `<div class="ed-row"><input data-f="yt" class="ed-sheet" placeholder="Paste a YouTube or Google Drive link to play this song in the app" ${ro} inputmode="url">${safeUrl(it.link) ? `<a class="btn small" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">🎧 Recording ↗</a>` : ''}</div>`}
       <div class="ed-row">
         <input data-f="sheet" class="ed-sheet" value="${esc(it.sheet || '')}" placeholder="${esc(sheetPh)}" ${ro} inputmode="url">
         <input data-f="n" class="ed-note" value="${esc(it.n || '')}" placeholder="Note (e.g. skip verse 2)" maxlength="300" ${ro}>
@@ -313,7 +316,7 @@ function bindEditor(editable) {
     const it = current.items[li.dataset.i], f = e.target.dataset.f;
     if (f === 't' || f === 'n') it[f] = e.target.value;
     if (f === 'yt') {
-      const v = videoIdFrom(e.target.value);
+      const v = videoIdFrom(e.target.value) || driveTrack(e.target.value);
       if (!v) return;
       it.v = v; e.target.blur(); changed(); renderEditorKeepScroll(); return;
     }
@@ -331,6 +334,7 @@ function bindEditor(editable) {
     const li = e.target.closest('.ed-item'); if (!li) return;
     const it = current.items[li.dataset.i], f = e.target.dataset.f;
     const { o } = songOf(it);
+    if (f === 'star') { if (e.target.value) it.star = e.target.value; else delete it.star; changed(); return; }
     if (f === 'key' && o != null) { it.k = nearestShift(o, Number(e.target.value)); delete it.p; }
     else if (f === 'key') { if (e.target.value === '') delete it.p; else it.p = Number(e.target.value); changed(); return; }
     else if (f === 'shift') it.k = Number(e.target.value);
@@ -365,11 +369,11 @@ function bindEditor(editable) {
     e.preventDefault();
     const q = $('#addQ').value.trim(); if (!q) return;
     const tokens = q.split(/\s+/);
-    const vids = tokens.map(t => videoIdFrom(t)).filter(Boolean);
+    const vids = tokens.map(t => videoIdFrom(t) || driveTrack(t)).filter(Boolean);
     const list = tokens.map(t => { try { const u = new URL(t); return /youtube\.com$/.test(u.hostname.replace(/^www\./, '')) && u.pathname === '/playlist' ? u.searchParams.get('list') : null; } catch { return null; } }).find(Boolean);
     if (vids.length) { for (const v of vids) addSong({ v, t: '' }); $('#addQ').value = ''; fillTitles(); return; }
     if (list) {
-      try { const j = await apiGet('/api/playlist', { list }); for (const it of j.items) addSong({ v: it.id, t: it.title || '' }); if (!current.t) { current.t = j.title || ''; $('#fTitle').value = current.t; } toast(`Added ${j.items.length} songs`); }
+      try { const j = await playlistItems(list); for (const it of j.items) addSong(it); if (!current.t) { current.t = j.t; $('#fTitle').value = current.t; } toast(`Added ${j.items.length} songs`); }
       catch (err) { toast(err.message); }
       $('#addQ').value = ''; return;
     }
@@ -387,16 +391,15 @@ function bindEditor(editable) {
 
 // ---------- search as you type ----------
 // Songs the team already uses match on every letter (they're on this page already). YouTube is
-// asked once you pause: each search takes our server ~3 s, so asking on every letter would be slow
-// and could get us blocked.
-const TYPING_PAUSE = 700;
+// asked once you pause, because only 100 searches a day are free.
+const TYPING_PAUSE = 900;
 let typeTimer, shown = [];
 function typed(value) {
   const q = value.trim();
   clearTimeout(typeTimer);
   if (q === search.q) return;
   Object.assign(search, { q, items: [], error: '', loading: false, seq: search.seq + 1 });
-  const isLink = /^https?:|youtu\.?be/i.test(q);
+  const isLink = /^https?:|youtu\.?be|drive\.google/i.test(q);
   if (q.length >= 2 && !isLink) { search.loading = true; typeTimer = setTimeout(() => searchYouTube(q), TYPING_PAUSE); }
   renderResults();
 }
@@ -406,9 +409,9 @@ async function searchYouTube(q) {
   Object.assign(search, { q, items: [], error: '', loading: true });
   renderResults();
   try {
-    const j = await apiGet('/api/search', { q });
+    const items = await findVideos(q);
     if (seq !== search.seq) return; // something newer was typed
-    search.items = j.items.map(i => ({ v: i.id, t: i.title, ch: i.channel, d: i.duration }));
+    search.items = items;
   } catch (e) { if (seq !== search.seq) return; search.error = e.message; }
   search.loading = false;
   renderResults();
@@ -418,7 +421,7 @@ function knownSongs(q) {
   if (!words.length) return [];
   const all = new Map([...store.trialSongs, ...store.songs]);
   for (const p of store.playlistList()) for (const i of p.items) if (i.v && !all.get(i.v)?.t) all.set(i.v, i);
-  return [...all.values()].filter(s => s.t && words.every(w => s.t.toLowerCase().includes(w))).slice(0, 5).map(s => ({ v: s.v, t: s.t, ch: s.ch }));
+  return [...all.values()].filter(s => s.t && !/^local:/.test(s.v) && words.every(w => s.t.toLowerCase().includes(w))).slice(0, 5).map(s => ({ v: s.v, t: s.t, ch: s.ch }));
 }
 function renderResults() {
   const el = $('#results'); if (!el || !current) return;
@@ -427,7 +430,7 @@ function renderResults() {
   const ids = new Set(known.map(s => s.v));
   shown = [...known, ...search.items.filter(s => !ids.has(s.v))];
   const row = (r, i) => `<li class="row">
-    <div class="thumb"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(r.v)}/mqdefault.jpg" alt="">${r.d ? `<span class="dur">${fmtTime(r.d)}</span>` : ''}</div>
+    <div class="thumb${isYouTube(r.v) ? '' : ' no-video'}">${isYouTube(r.v) ? `<img loading="lazy" src="https://i.ytimg.com/vi/${esc(r.v)}/mqdefault.jpg" alt="">` : '🎧 Recording'}${r.d ? `<span class="dur">${fmtTime(r.d)}</span>` : ''}</div>
     <div class="row-text"><div class="row-title">${esc(r.t)}</div><div class="row-sub">${esc(r.ch || '')}</div></div>
     <div class="row-actions"><button class="btn small ${have.has(r.v) ? '' : 'primary'}" data-add="${i}" type="button" ${have.has(r.v) ? 'disabled' : ''}>${have.has(r.v) ? '✓ Added' : '+ Add'}</button></div>
   </li>`;
@@ -446,7 +449,7 @@ function addSong(r) {
 }
 async function fillTitles() {
   for (const it of current.items.filter(i => !i.t && i.v)) {
-    try { const j = await apiGet('/api/info', { v: it.v }); it.t = j.title || ''; it.ch = j.channel; changed(); rerenderItems(); } catch {}
+    try { if (isYouTube(it.v)) { const j = await videoInfo(it.v); it.t = j.t; it.ch = j.ch; } else it.t = await driveTitle(it.v); changed(); rerenderItems(); } catch {}
   }
 }
 

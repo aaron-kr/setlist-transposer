@@ -43,6 +43,7 @@ export function setupGate({ setlistId = null, onOpen, signIn }) {
         <div class="new-pl"><input id="joinCode" type="text" placeholder="Team passcode" aria-label="Team passcode" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="80" required>
         <button class="btn primary" type="submit">Open</button></div>
         <p id="joinErr" class="gate-err" role="alert"></p>
+        <p class="muted small">Not on the team? You can <a href="./?own">transpose songs from your own device</a>.</p>
         <p class="muted small">Worship leaders can <button class="linklike" id="gateSignIn" type="button">sign in with Google</button> instead.</p>
       </form>`;
     el.querySelector('#gateSignIn').addEventListener('click', signIn);

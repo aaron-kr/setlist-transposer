@@ -43,15 +43,22 @@ export async function launch({ width = 1360, height = 900, mobile = false, chrom
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const pending = new Map(); const errors = [];
+  const reqs = [], posts = []; let mocked = null;
   let onDialog = () => ({ accept: true });
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.id) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); return; }
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === 'Network.requestWillBeSent') { reqs.push(m.params.request.url); if (m.params.request.hasPostData) posts.push(m.params.request.url); }
+    if (m.method === 'Fetch.requestPaused') {
+      const a = mocked(new URL(m.params.request.url));
+      const cors = [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Content-Type', value: a.type || 'application/json' }];
+      send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: a.status || 200, responseHeaders: cors, body: Buffer.from(a.body || JSON.stringify(a.json)).toString('base64') }).catch(() => {});
+    }
     if (m.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', onDialog(m.params));
   };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
-  await send('Page.enable'); await send('Runtime.enable');
+  await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
 
   const evaluate = async expr => {
@@ -68,6 +75,16 @@ export async function launch({ width = 1360, height = 900, mobile = false, chrom
       await waitFor(`!document.body.classList.contains('locked')`, 'team access');
     },
     base, errors, evaluate, send,
+    /** Answer requests to a website ourselves: fn(url) → { status?, json | body, type? } */
+    mock: (pattern, fn) => { mocked = fn; return send('Fetch.enable', { patterns: [{ urlPattern: pattern }] }); },
+    /** Returns a function listing every address requested since now. */
+    requests: () => { const from = reqs.length; posts.length = 0; return () => reqs.slice(from); },
+    /** Requests that sent data somewhere other than Firebase's local copy or YouTube's player. */
+    uploads: () => posts.filter(u => !/127\.0\.0\.1|youtube|google\.com|doubleclick/.test(u)),
+    chooseFile: async (sel, file) => {
+      const { root } = await send('DOM.getDocument'); const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
+      await send('DOM.setFileInputFiles', { nodeId, files: [file] });
+    },
     setDialog: fn => { onDialog = fn; },
     goto: async u => { await send('Page.navigate', { url: new URL(u, base).href }); await sleep(1500); },
     waitFor,

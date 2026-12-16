@@ -41,12 +41,13 @@ const SILENT = (() => {
 })();
 
 export class SyncPlayer extends EventTarget {
-  /** @param {{mount: HTMLElement, audio: HTMLAudioElement, streamUrl: (v:string)=>string, workletUrl: string}} o */
-  constructor({ mount, audio, streamUrl, workletUrl }) {
+  /** @param {{mount: HTMLElement, audio: HTMLAudioElement, trackUrl: (v:string)=>string|Promise<string>, workletUrl: string, isVideo?: (v:string)=>boolean}} o */
+  constructor({ mount, audio, trackUrl, workletUrl, isVideo = () => true }) {
     super();
     this.mount = mount;
     this.audio = audio;
-    this.streamUrl = streamUrl;
+    this.trackUrl = trackUrl;
+    this.isVideo = isVideo; // false for recordings without a YouTube video: sound only
     this.workletUrl = workletUrl;
     this.yt = null;
     this.ytReady = null;
@@ -91,6 +92,7 @@ export class SyncPlayer extends EventTarget {
     this._setTransposed(false);
     this._stopAudio();
     this._applyPitch();
+    if (!this.isVideo(v) && !this.audioOnly) { this.audioOnly = true; this.forced = true; this._emit('modechange'); }
     if (this.audioOnly) {
       this._pauseVideo();
       return this._startStream(token, { at: start, autoplay });
@@ -119,7 +121,7 @@ export class SyncPlayer extends EventTarget {
   }
 
   setAudioOnly(on) {
-    if (on === this.audioOnly) return;
+    if (on === this.audioOnly || (this.v && !this.isVideo(this.v))) return;
     // While a video is still loading it looks paused, but it is about to play.
     const s = this.yt?.getPlayerState?.();
     const loading = !this.audioOnly && this.wantPlay && (s === undefined || s === S.UNSTARTED || s === S.CUED);
@@ -220,7 +222,11 @@ export class SyncPlayer extends EventTarget {
     this.ctx?.resume().catch(() => {});
     this._applyPitch();
     if (this.streamV !== this.v) {
-      this.audio.src = this.streamUrl(this.v);
+      let url;
+      try { url = await this.trackUrl(this.v); }
+      catch (e) { if (token === this.token) this._status('error', e.message); return; }
+      if (token !== this.token) return;
+      this.audio.src = url;
       this.streamV = this.v;
     }
     if (this.audio.readyState < 3) {

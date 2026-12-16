@@ -365,3 +365,11 @@ body.locked .layout, body.locked .admin, body.locked .search, body.locked #admin
 .field-form input { min-width: 0; width: 100%; }
 .ed-add h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 body.locked .top .auth { margin-left: auto; }
+
+/* ---------- v0.8: own files ---------- */
+body[data-page="own"] .search, body[data-page="own"] #adminLink { visibility: hidden; }
+@media (max-width: 700px) { body[data-page="own"] .search { display: none; } }
+.drop { display: grid; justify-items: center; gap: 4px; text-align: center; padding: 22px 14px; border: 2px dashed var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.drop:hover, .drop:focus-within { border-color: var(--accent); }
+.drop input { max-width: 100%; margin-top: 8px; font: inherit; font-size: .85rem; }
+.ed-add .hint { margin: 0 0 10px; }

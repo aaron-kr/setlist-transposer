@@ -61,22 +61,47 @@ turns one into a GitHub issue.
   `1. Title [key](*key)`, the YouTube link and the sheet music link. Short links are followed to find the videos.
 - **Copy for KakaoTalk** writes the same format back, with the app link on top. `youtu.be` links are short
   enough that YouTube links don't need TinyURL.
-- The bracketed key is the key to play in. The starred key is kept and shown in Admin, but doesn't change anything.
-- A song without a YouTube video (for example a recording on Google Drive) keeps its links, and is skipped by **Play all**.
+- `[key]` is the key to play in. `(*key)` is the song's original key, which the chosen video may or may not be in. The app
+  adds it by itself when you play a recording in another key.
+- If the first link is a Google Drive recording instead of a video, the app plays that.
 
 The message itself contains the sheet music links. To share without them, use **Copy link**.
 
+## Where the sound comes from
+
+| Song source | Original key | Other keys | Needs our server? |
+|---|---|---|---|
+| **YouTube video** | YouTube's own player | Yes | **Yes**, for other keys and key detection |
+| **Recording on Google Drive**, shared with "Anyone with the link" | Yes | Yes | **No** |
+| **File on your own device** (`/?own`) | Yes | Yes | **No**, and it never leaves the device |
+
+For Drive and device files the browser does everything itself: detecting the key and tempo (about 3 seconds on a PC)
+and changing the key while it plays. Upload one original to Drive, and every key is available.
+
+**Why YouTube is different:** a web page may not touch the sound of a YouTube player inside it. Browser developer tools
+and extensions can, because the person at the computer is in charge of those; a website isn't. YouTube's official API
+doesn't help either: it finds videos, but never provides their sound.
+
 ## Setup
 
-Needs Node.js 18+, and Python 3.10+ for fast lookups (optional).
+Try it on your computer (Node.js 18+, and Python 3.10+ for faster YouTube lookups):
 
 ```bash
-npm run setup     # downloads yt-dlp and ffmpeg into ./bin
+npm run setup     # only for the server: downloads yt-dlp and ffmpeg into ./bin
 npm start         # http://localhost:8787
 ```
 
-If search or playback starts failing, YouTube has probably changed something: run
-`npm run update-ytdlp`.
+### Google APIs
+
+YouTube search and Google Drive recordings use Google's official APIs, with the same key as Firebase.
+
+1. In [Google Cloud → APIs](https://console.cloud.google.com/apis/library), choose the Firebase project and enable **YouTube
+   Data API v3** and **Google Drive API**.
+2. Under [Credentials](https://console.cloud.google.com/apis/credentials), open the browser key. Under **Website restrictions** add
+   your addresses (including `localhost:8787` and `<project>.firebaseapp.com`). If it has **API restrictions**, add both APIs.
+
+Free limits: 100 YouTube searches a day, reset at midnight Pacific time. Pasting links doesn't count. When the limit is
+reached, search goes through our server if there is one.
 
 ### Firebase
 
@@ -109,43 +134,43 @@ addresses in [Google Cloud → Credentials](https://console.cloud.google.com/api
 | `AUTO_UPDATE` | off | `1` = check for a new yt-dlp every day |
 | `CACHE_MAX_MB` | `2000` | Space for saved recordings; the least recently played go first |
 
-## Putting it online
+## Putting it online: push, and it's live
 
-**Pages** (`public/`), **setlists** (Firebase) and the **server** (`npm start`: transposing, key detection, search) are
-separate. If the server is down, setlists, saved keys and sheet music still work, and songs play in their original key.
+`.github/workflows/deploy.yml` runs on every push to `main`: it runs the tests, then publishes `public/` to GitHub Pages. If a
+test fails, the site stays as it was. There is nothing to upload.
 
-### Recommended: everything on the DreamHost VPS
+**Once:**
 
-1. On the VPS: get the code, then `npm run setup` and **`npm run check-youtube`**. YouTube blocks many data-centre
-   computers, so this decides whether the plan works. Repeat it over a few days.
-2. Create `.env` with one line, `ACCESS_KEY=` and a long random value.
-3. `pm2 start ecosystem.config.cjs`, `pm2 save`, then `pm2 startup` and follow what it prints, so it returns after a restart.
-   If that needs rights you don't have, add `@reboot pm2 resurrect` to the user's crontab.
-4. Point a subdomain with an https certificate at port 8787 (the VPS's proxy or Nginx).
-5. Add the subdomain in Firebase → Authentication → Settings → Authorized domains, and enter the server key in
-   Admin → Team access.
+1. Make the repository public (GitHub's free plan needs that for Pages).
+2. Repository **Settings → Pages → Source: GitHub Actions**.
+3. Add `<name>.github.io` in Firebase → Authentication → Settings → Authorized domains, and to the Google key's website list.
+4. Push. The address appears under **Actions**.
 
-It then looks after itself: PM2 restarts it, yt-dlp updates daily (checked against the official checksums), and
-old recordings are cleared.
+**Your own domain later:** Settings → Pages → Custom domain, then step 3 for the new address. GitHub forwards the old one.
 
-### If YouTube blocks the VPS
+That is the whole system if songs come from Drive or YouTube's original key. GitHub Pages isn't meant for paid services;
+the same folder also runs on Firebase Hosting if this ever becomes one.
 
-Keep the pages there and run only the server on a small computer on a home or church connection, with a fixed
-https address from [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). Enter that address in **Admin → Team
-access**. Any leader can do this, and nothing has to be uploaded again.
+### Optional: a server, to change the key of YouTube videos
+
+Any computer that stays on: a small computer at home or church, or a VPS if YouTube doesn't block it
+(`npm run check-youtube`, repeated over a few days).
+
+```bash
+git clone -b live https://github.com/aaron-kr/setlist-transposer.git && cd setlist-transposer
+npm run setup
+echo "ACCESS_KEY=something-long-and-random" > .env
+pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
+```
+
+After that you never log in to update it. It follows the `live` branch, which moves only when the tests pass, and restarts
+itself within about 5 minutes of a push. It also updates yt-dlp daily and clears old recordings.
+It needs an https address (next section). Enter that and the key in **Admin → Team access**; any leader can change them.
 
 ### Not depending on one person
 
-- Leaders manage setlists, the passcode and the server address in Admin.
-- Add a second owner in Firebase (Project settings → Users and permissions), who can add or remove leaders.
-- Give someone else access to the VPS.
-
-### Moving to another address later
-
-The setlists live in Firebase, so upload the same code to the new place, repeat steps 4 and 5, and redirect the
-old address so shared links keep working. Members enter the passcode once more.
-
-GitHub Pages can host the pages only, and on GitHub's free plan needs a public repository. With a VPS there is no need for it.
+Leaders manage setlists, the passcode and the server address in Admin. Add a second owner in Firebase (Project settings →
+Users and permissions) who can add or remove leaders.
 
 Set `BETA` to `false` in `config.js` to remove the Beta badge.
 
@@ -163,19 +188,6 @@ Set `BETA` to `false` in `config.js` to remove the Beta badge.
 
 Add whichever address you use to Firebase's authorized domains.
 
-## Do we need a server?
-
-| Works with no server | Needs the server |
-|---|---|
-| Setlists, keys, sheet music links, sign-in (Firebase) | Transposing YouTube audio |
-| YouTube videos in their original key | Key and tempo detection |
-| A–B loop; count-in once the tempo is saved | YouTube search (as built now) |
-
-A web page can't reach the sound of an embedded YouTube video, so for a different key the server
-fetches the same audio and the browser shifts it live, in time with the muted video. The server can
-be any computer that's on when the band listens: this PC, a Raspberry Pi or a mini PC. Cloud
-servers are an option, but YouTube blocks them more often than home connections.
-
 ## Private tool, not a public service
 
 As built, this is a **practice tool for one band**. It fetches and keeps copies of YouTube audio, which
@@ -188,18 +200,15 @@ apps may not:
 - "Allow for background play of the YouTube video player"
 - "charge people a fee for services that are offered free of charge on YouTube"
 
-**A version that could be opened to other bands** would keep the parts that don't touch YouTube's
-audio:
+**What can be opened to everyone** is already here and needs no server: `/?own` changes the key of files people already have.
+The files stay on their device, so there is nothing for us to store, and we never hold or pass on anyone's music. People
+remain responsible for having the right to use their files. Setlists and Drive recordings work the same way, with each
+team's own files.
 
-1. Setlists, keys, BPM, capo, sheet-music links, A–B loop and the ordinary YouTube player.
-2. Transposing and detection for **audio files the user supplies**, done entirely in their own browser.
-   `analyze.js` and `pitch-worklet.js` are plain JavaScript, so no server would be needed.
-3. Search through YouTube's official API instead of yt-dlp.
-
-Charging for our own features or showing modest ads may be possible on that basis: the guide asks that
-an app "add sufficient independent value". Read the full
-[developer policies](https://developers.google.com/youtube/terms/developer-policies) and get proper advice before
-launching; this README isn't legal advice.
+**What should stay private** is the server part that takes sound from YouTube. Publishing its code is one thing; running
+it as a service for the public is another. Read the full
+[developer policies](https://developers.google.com/youtube/terms/developer-policies) and get proper advice before launching or charging;
+this README isn't legal advice.
 
 **CCLI SongSelect:** there is an API, but it was for software partners, and CCLI's
 [API documentation](https://documenter.gw.postman.com/view/metadata/TzseGkmA) reportedly says the programme no longer
@@ -212,6 +221,7 @@ instead. Check that your CCLI licence covers how the files are shared.
 npm test                 # sync, pitch shifter, keys and links, practice tools
 npm run test:keydetect   # key and tempo detection on the songs in cache/src/
 npm run test:e2e         # the real app in headless Chrome, with real YouTube (needs internet)
+npm run test:serverless  # the pages alone: own files, Drive recordings, YouTube search (Google simulated)
 npm run test:firebase    # sign-in, saving and security rules on a local Firebase (needs the Firebase CLI and Java)
 ```
 

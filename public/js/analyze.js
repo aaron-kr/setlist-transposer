@@ -1,4 +1,5 @@
-// Musical key detection from audio (runs on the server, once per song).
+// Musical key and tempo detection from audio. Runs in the browser (analyze-worker.js) for Drive and
+// local files, and on the server for YouTube videos.
 //
 // 1. Spectrum of overlapping 0.74 s windows (8192-point FFT at 11025 Hz → 1.35 Hz resolution,
 //    enough to separate semitones down to ~C2).

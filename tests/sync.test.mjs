@@ -54,7 +54,7 @@ const LAT = (2048 - 256) / 48000; // shifter latency the player aims ahead by
 
 const { SyncPlayer } = await import(new URL("../public/js/player.js", import.meta.url));
 const audio = new FakeAudio();
-const p = new SyncPlayer({ mount: { replaceChildren() {} }, audio, streamUrl: v => 'http://x/api/stream?v=' + v, workletUrl: 'w.js' });
+const p = new SyncPlayer({ mount: { replaceChildren() {} }, audio, trackUrl: v => 'http://x/api/stream?v=' + v, workletUrl: 'w.js' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const statuses = []; p.addEventListener('status', e => statuses.push(e.detail.status));
 let fails = 0;

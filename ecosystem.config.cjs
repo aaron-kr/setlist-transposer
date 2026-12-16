@@ -7,7 +7,7 @@ module.exports = {
     script: 'server.js',
     cwd: __dirname,
     node_args: fs.existsSync(`${__dirname}/.env`) ? '--env-file=.env' : '',
-    env: { PORT: 8787, HOST: '127.0.0.1', AUTO_UPDATE: '1' }, // only reachable through the web server's https proxy
+    env: { PORT: 8787, HOST: '127.0.0.1', AUTO_UPDATE: '1', AUTO_DEPLOY: '1' }, // only reachable through the web server's https proxy
     max_memory_restart: '700M',
   }],
 };
