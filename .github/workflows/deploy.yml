@@ -21,8 +21,19 @@ jobs:
         with:
           node-version: 24
       - run: npm test
-  publish:
+  upload:
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+  # Its own job on purpose: in the same job, the deploy can look for the upload before GitHub lists it
+  # ("No artifacts named github-pages"). It also lets "Re-run failed jobs" repeat only the deploy.
+  publish:
+    needs: upload
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -31,10 +42,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: public
       - id: pages
         uses: actions/deploy-pages@v4
       - run: git push origin HEAD:live
