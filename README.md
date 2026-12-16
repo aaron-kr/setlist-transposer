@@ -124,16 +124,6 @@ passwords must never go in `public/`, and environment variables wouldn't hide th
 can only use what it sends to the visitor. As an extra step you can limit the API key to your own
 addresses in [Google Cloud → Credentials](https://console.cloud.google.com/apis/credentials).
 
-### Settings (environment variables)
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `PORT` | `8787` | Port to listen on |
-| `ACCESS_KEY` | (none) | Keeps strangers off the server. Enter the same value in Admin → Team access → Server key |
-| `MAX_JOBS` | `2` | How many downloads/analyses run at once |
-| `AUTO_UPDATE` | off | `1` = check for a new yt-dlp every day |
-| `CACHE_MAX_MB` | `2000` | Space for saved recordings; the least recently played go first |
-
 ## Putting it online: push, and it's live
 
 `.github/workflows/deploy.yml` runs on every push to `main`: it runs the tests, then publishes `public/` to GitHub Pages. If a
@@ -153,19 +143,8 @@ the same folder also runs on Firebase Hosting if this ever becomes one.
 
 ### Optional: a server, to change the key of YouTube videos
 
-Any computer that stays on: a small computer at home or church, or a VPS if YouTube doesn't block it
-(`npm run check-youtube`, repeated over a few days).
-
-```bash
-git clone -b live https://github.com/aaron-kr/setlist-transposer.git && cd setlist-transposer
-npm run setup
-echo "ACCESS_KEY=something-long-and-random" > .env
-pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
-```
-
-After that you never log in to update it. It follows the `live` branch, which moves only when the tests pass, and restarts
-itself within about 5 minutes of a push. It also updates yt-dlp daily and clears old recordings.
-It needs an https address (next section). Enter that and the key in **Admin → Team access**; any leader can change them.
+**[SERVER.md](SERVER.md)** compares a Raspberry Pi, a Windows PC and a DreamHost VPS, with steps for each. Once set up, it follows your
+pushes by itself.
 
 ### Not depending on one person
 
@@ -173,20 +152,6 @@ Leaders manage setlists, the passcode and the server address in Admin. Add a sec
 Users and permissions) who can add or remove leaders.
 
 Set `BETA` to `false` in `config.js` to remove the Beta badge.
-
-## Letting the band reach the server
-
-**Phones need an `https://` address to transpose.** Browsers switch off live audio processing on plain
-`http://` addresses, so `http://<this-PC's-IP>:8787` plays songs in their original key only.
-
-- **Private:** [Tailscale](https://tailscale.com) on the server and phones, with
-  [`tailscale serve`](https://tailscale.com/kb/1242/tailscale-serve) for https.
-- **By link, fixed address:** [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) gives this PC a public https address
-  (`tailscale funnel 8787`). **Set `ACCESS_KEY` first.**
-- **By link, quick test:** [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
-  (`cloudflared tunnel --url http://localhost:8787`). The address changes each time.
-
-Add whichever address you use to Firebase's authorized domains.
 
 ## Private tool, not a public service
 
@@ -250,3 +215,8 @@ Browser                                          Your server
 ```
 
 More detail for developers is in [CLAUDE.md](CLAUDE.md); the history is in [AI_LOG.md](AI_LOG.md).
+
+## Licence
+
+[MIT](LICENSE). The pitch shifter is based on Stephan M. Bernsee's smbPitchShift. yt-dlp and ffmpeg are downloaded separately and
+have their own licences.

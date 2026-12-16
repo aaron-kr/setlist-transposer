@@ -70,6 +70,9 @@ Also update `README.md` when setup, commands or behaviour change.
 - `tracks.js`: a track ID is a YouTube ID, `drive:<file id>` or `local:<name>`. Drive and local files are analysed
   (`analyze-worker.js`) and transposed in the browser. Never upload a `local:` file or save it to Firestore.
 - `youtube.js`: search, titles and playlists through the official API, with our server as the fallback.
+- `SERVER.md` is the owner's guide to running the server. `scripts/autostart.mjs` installs it (Startup folder / crontab),
+  `scripts/keep-running.mjs` restarts it. Test changes in a copy with `APPDATA` pointing to a temporary folder.
+- Commits use the owner's GitHub noreply address (set in this repository's Git config). Never commit with a personal email.
 - `.github/workflows/deploy.yml`: push → tests → Pages + `live` branch (servers follow it, `AUTO_DEPLOY`).
 - `gate.js`: welcome/passcode screen; the app behind it starts when `store.access` becomes `team`.
 - Setlist items: `k` shift, or `p` key to play in until the original key is known (`itemShift`, `itemKey`). `v` can be

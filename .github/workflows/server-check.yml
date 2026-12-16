@@ -1,0 +1,25 @@
+# Does the server install and run on each kind of computer? Start it by hand: Actions -> Server check ->
+# Run workflow. The ARM Linux machine is the closest to a Raspberry Pi. The YouTube step shows whether
+# a data centre is blocked; it is information only and never fails the run.
+name: Server check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run setup
+      - run: npm run autostart
+      - run: npm run check-youtube
+        continue-on-error: true
+      - run: npm run autostart -- --remove

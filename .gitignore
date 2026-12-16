@@ -4,3 +4,5 @@ bin/
 .env
 .firebase/
 *-debug.log
+server.log*
+.server.pid

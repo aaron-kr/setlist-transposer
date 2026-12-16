@@ -144,8 +144,8 @@ async function ytdlp(req, cliArgs, parseCli) {
 worker.start();
 
 // ---------- looking after itself ----------
-// YouTube changes often, and an outdated yt-dlp stops working. With AUTO_UPDATE=1 (set in
-// ecosystem.config.cjs) the server checks once a day and installs the official release.
+// YouTube changes often, and an outdated yt-dlp stops working. With AUTO_UPDATE=1 (set by
+// scripts/keep-running.mjs) the server checks once a day and installs the official release.
 if (process.env.AUTO_UPDATE === '1') {
   const check = async () => {
     try {
@@ -159,7 +159,7 @@ if (process.env.AUTO_UPDATE === '1') {
 }
 
 // With AUTO_DEPLOY=1 the server follows the Git branch it was cloned from: after a push (and passing
-// tests, see .github/workflows/deploy.yml) it fetches the new code and stops, and PM2 starts it again.
+// tests, see .github/workflows/deploy.yml) it fetches the new code and stops, and scripts/keep-running.mjs starts it again.
 if (process.env.AUTO_DEPLOY === '1') {
   setInterval(async () => {
     try {

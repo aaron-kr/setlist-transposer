@@ -187,7 +187,7 @@ export class SyncPlayer extends EventTarget {
     // Browsers offer audioWorklet only on https:// or localhost (not http://192.168.x.x).
     if (!AC || !window.AudioWorkletNode || window.isSecureContext === false) {
       this._graph = Promise.reject(new Error(window.isSecureContext === false
-        ? 'Transposing needs a secure https:// address (see README: Letting the band reach it)'
+        ? 'Transposing needs a secure https:// address (see SERVER.md)'
         : 'This browser can’t transpose in real time'));
       this._graph.catch(() => {});
       return this._graph;

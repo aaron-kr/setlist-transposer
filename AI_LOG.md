@@ -423,3 +423,29 @@ them? Above all, less work for me: serverless if possible, and push to publish i
 4. **Not verified:** Google's real Drive and YouTube answers (both APIs are still off in my project; only their permission for
    other websites was checked), the GitHub workflow (it runs only after a push), real phones, and the server's
    self-update.
+
+## Milestone 9: ready to go public: commit history, licence, server guide — 2026-12-16
+
+**Tool(s) used:** Claude Code (Opus 5.5) in VS Code, git filter-branch, GitHub CLI, DreamHost, Tailscale and Node.js documentation.
+
+**What I asked for:** My Gmail removed from the commit history. The MIT licence. A SERVER.md for the DreamHost VPS, Windows (this
+ARM laptop and an Intel desktop) and a Raspberry Pi, with pros and cons and anything else I should know.
+
+**What I kept as-is:** The app itself. Commit dates, messages and files are identical; only the address changed.
+
+**What I changed or rejected, and why:**
+- **All 5 commits now use my GitHub noreply address,** and this repository is set to use it from now on. A backup was made first.
+- **One installer for every computer:** `npm run autostart` starts the server now and after every restart, makes the server key, and
+  needs no administrator rights. It replaces the PM2 settings from milestone 7.
+- **Native ARM versions of yt-dlp and ffmpeg** on this laptop. ffmpeg decodes a song in 0.9 s instead of 1.2 s.
+- **A "Server check" workflow** to try the installation on four kinds of computer from GitHub, including ARM Linux.
+- **Recommendation:** no server at first; a Raspberry Pi if we miss it; the VPS only if YouTube doesn't block it.
+
+**Something the AI got wrong that I had to catch:**
+1. **Setup failed in Git Bash on Windows** because Git brings its own `tar`. Found by installing into a fresh copy. It had only
+   ever been run from PowerShell.
+2. Milestone 4 looked for a native ARM yt-dlp only through Python and missed that yt-dlp publishes one.
+3. The PM2 settings from milestone 7 were never tried on any computer. They are gone.
+4. A force push doesn't erase the old commits from GitHub: they can still be opened by their number. Checked, and reported to me.
+5. **Not verified:** Raspberry Pi, Intel desktop, DreamHost, Tailscale Funnel, and the Linux half of the installer. Google's two APIs
+   still refuse our key.
